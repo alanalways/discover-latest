@@ -23,7 +23,8 @@ from backend.config import (
     AGENT_MODEL_MAP,
     FALLBACK_MODEL,
     GEMINI_API_KEYS_LIST,
-    GEMINI_FLASH,
+    GEMINI_RATE_LIMITS,
+    GEMINI_TEXT_MODEL,
     GEMINI_GROUNDING_ENABLED_MODELS,
     GEMINI_GROUNDING_MODEL,
 )
@@ -36,15 +37,11 @@ _key_pool: list[str] = list(GEMINI_API_KEYS_LIST)
 _key_index = 0
 _key_lock = threading.Lock()
 _key_usage_counts: dict[str, int] = {}
-_key_exhausted: dict[int, date] = {}
+_key_exhausted: dict[tuple[int, str], date] = {}
 _client_cache: dict[str, genai.Client] = {}
 
 _rate_limiter = RateLimiter()
 _BACKOFF_SECONDS = [1, 2, 4]
-
-
-def _masked_key(api_key: str) -> str:
-    return f"{api_key[:8]}..."
 
 
 def _get_client(api_key: str) -> genai.Client:
@@ -55,23 +52,17 @@ def _get_client(api_key: str) -> genai.Client:
     return client
 
 
-def _is_key_exhausted(key_idx: int) -> bool:
-    exhausted_on = _key_exhausted.get(key_idx)
-    if exhausted_on is None:
-        return False
-    if exhausted_on < date.today():
-        with _key_lock:
-            _key_exhausted.pop(key_idx, None)
-        return False
-    return True
+def _is_key_exhausted(key_idx: int, model: str) -> bool:
+    # Search quota exhaustion must not disable free text generation.
+    return _key_exhausted.get((key_idx, model)) == date.today()
 
 
-def _mark_key_exhausted(key_idx: int) -> None:
+def _mark_key_exhausted(key_idx: int, model: str) -> None:
     with _key_lock:
-        _key_exhausted[key_idx] = date.today()
+        _key_exhausted[key_idx, model] = date.today()
 
 
-def _get_next_key() -> tuple[str, int]:
+def _get_next_key(model: str) -> tuple[str, int]:
     global _key_index
 
     if not _key_pool:
@@ -82,12 +73,12 @@ def _get_next_key() -> tuple[str, int]:
         start_index = _key_index
         for offset in range(total):
             idx = (start_index + offset) % total
-            if _is_key_exhausted(idx):
+            if _is_key_exhausted(idx, model):
                 continue
 
             api_key = _key_pool[idx]
             _key_index = (idx + 1) % total
-            masked = _masked_key(api_key)
+            masked = f"key-{idx + 1}"
             _key_usage_counts[masked] = _key_usage_counts.get(masked, 0) + 1
             return api_key, idx
 
@@ -97,7 +88,7 @@ def _get_next_key() -> tuple[str, int]:
 def _resolve_model(agent_name: str, use_grounding: bool) -> Optional[str]:
     preferred = AGENT_MODEL_MAP.get(
         agent_name,
-        GEMINI_GROUNDING_MODEL if use_grounding else GEMINI_FLASH,
+        GEMINI_GROUNDING_MODEL if use_grounding else GEMINI_TEXT_MODEL,
     )
 
     if use_grounding and preferred not in GEMINI_GROUNDING_ENABLED_MODELS:
@@ -107,7 +98,9 @@ def _resolve_model(agent_name: str, use_grounding: bool) -> Optional[str]:
     checked: set[str] = set()
     while model_name and model_name not in checked:
         checked.add(model_name)
-        if _rate_limiter.can_call(model_name):
+        if _rate_limiter.can_call(model_name) and any(
+            not _is_key_exhausted(i, model_name) for i in range(len(_key_pool))
+        ):
             return model_name
         model_name = FALLBACK_MODEL.get(model_name)
         if use_grounding and model_name and model_name not in GEMINI_GROUNDING_ENABLED_MODELS:
@@ -117,14 +110,12 @@ def _resolve_model(agent_name: str, use_grounding: bool) -> Optional[str]:
 
 
 def _build_config(agent_name: str, use_grounding: bool) -> types.GenerateContentConfig:
-    kwargs: dict = {"temperature": 0.4}
-
+    # Gemini 4 uses its default sampling settings. Legacy Search does not
+    # support combining structured output with tools. The prompt requests
+    # JSON and grounding._parse_json_output handles fenced payloads.
+    kwargs: dict = {}
     if use_grounding:
         kwargs["tools"] = [types.Tool(google_search=types.GoogleSearch())]
-
-    # Batch grounding 需要穩定輸出 JSON，否則很容易浪費免費額度在重試。
-    if agent_name == "batch_grounding":
-        kwargs["response_mime_type"] = "application/json"
 
     return types.GenerateContentConfig(**kwargs)
 
@@ -151,7 +142,7 @@ def call_gemini(
             "output": None,
             "model_used": AGENT_MODEL_MAP.get(
                 agent_name,
-                GEMINI_GROUNDING_MODEL if use_grounding else GEMINI_FLASH,
+                GEMINI_GROUNDING_MODEL if use_grounding else GEMINI_TEXT_MODEL,
             ),
             "duration_ms": 0,
             "error": "所有可用 Gemini 模型都已達今日限制",
@@ -161,7 +152,7 @@ def call_gemini(
     last_error: Optional[str] = None
 
     for attempt in range(len(_key_pool) + len(_BACKOFF_SECONDS)):
-        api_key, key_idx = _get_next_key()
+        api_key, key_idx = _get_next_key(model_name)
         if not api_key:
             break
 
@@ -192,8 +183,10 @@ def call_gemini(
             }
         except Exception as exc:
             last_error = str(exc)
+            if getattr(exc, "code", None) in (400, 403, 404):
+                break
             if "429" in last_error or "RESOURCE_EXHAUSTED" in last_error:
-                _mark_key_exhausted(key_idx)
+                _mark_key_exhausted(key_idx, model_name)
                 logger.warning(
                     "[GeminiClient] %s key #%d exhausted, switching project",
                     agent_name,
@@ -214,7 +207,7 @@ def call_gemini(
     )
     return {
         "status": "rate_limited"
-        if all(_is_key_exhausted(i) for i in range(len(_key_pool)))
+        if all(_is_key_exhausted(i, model_name) for i in range(len(_key_pool)))
         else "failed",
         "output": None,
         "model_used": model_name,
@@ -240,7 +233,7 @@ def call_gemini_streaming(
     config = _build_config(agent_name, use_grounding)
 
     for attempt in range(len(_key_pool) + len(_BACKOFF_SECONDS)):
-        api_key, key_idx = _get_next_key()
+        api_key, key_idx = _get_next_key(model_name)
         if not api_key:
             break
 
@@ -271,8 +264,10 @@ def call_gemini_streaming(
 
         except Exception as exc:
             error = str(exc)
+            if getattr(exc, "code", None) in (400, 403, 404):
+                break
             if "429" in error or "RESOURCE_EXHAUSTED" in error:
-                _mark_key_exhausted(key_idx)
+                _mark_key_exhausted(key_idx, model_name)
                 logger.warning(
                     "[GeminiClient] %s streaming key #%d exhausted, trying next",
                     agent_name,
@@ -305,7 +300,10 @@ def get_rate_limiter_status() -> dict:
 
 def get_key_usage_stats() -> dict:
     with _key_lock:
-        exhausted = sum(1 for idx in range(len(_key_pool)) if _is_key_exhausted(idx))
+        exhausted = sum(
+            all(_is_key_exhausted(idx, model) for model in GEMINI_RATE_LIMITS)
+            for idx in range(len(_key_pool))
+        )
         return {
             "total_keys": len(_key_pool),
             "current_index": _key_index,

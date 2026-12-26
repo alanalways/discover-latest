@@ -1,3 +1,4 @@
+import { ClassicOnly } from '../components/Workspace'
 import { useEffect, useState, useCallback } from 'react'
 import {
   Star, Plus, Trash2, RefreshCw,
@@ -89,7 +90,7 @@ export default function Watchlist() {
 
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div>
+        <ClassicOnly><div>
           <h1 className="text-xl font-bold flex items-center gap-2.5">
             <Star size={20} style={{ color: 'var(--gold)' }} aria-hidden />
             <span className="text-gradient-gold">自選股清單</span>
@@ -97,7 +98,7 @@ export default function Watchlist() {
           <p className="text-xs mt-1" style={{ color: 'var(--t4)' }}>
             追蹤你關注的股票 · AI 自動監控訊號
           </p>
-        </div>
+        </div></ClassicOnly>
         <button
           onClick={load}
           disabled={loading}

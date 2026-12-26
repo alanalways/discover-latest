@@ -1,15 +1,16 @@
-import { useState, useRef, useCallback, useEffect } from 'react'
+import { MarketScene } from '../components/MarketScene'
+import { lazy, Suspense, useState, useRef, useCallback, useEffect } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import {
   Search, Loader2, AlertCircle, FileText,
   Shield, Brain, TrendingUp, Activity, Target,
   ChevronDown, ChevronUp, Sparkles, CheckCircle2, X
 } from 'lucide-react'
-import Markdown from 'react-markdown'
-import { triggerAnalysis, streamAnalysis, AnalysisResponse } from '../lib/api'
+import { streamAnalysis, AnalysisResponse } from '../lib/api'
 import { RatingBadge, DirectionIcon, ConfidenceGauge, Spinner } from '../components/ui'
 import { BetaFeedbackCard } from '../components/BetaFeedbackCard'
 
+const ReportBody = lazy(() => import('../components/ReportBody'))
 const ANALYSIS_TIMEOUT_MS = 180_000
 function getToken(): string | null {
   return localStorage.getItem('dl_token')
@@ -144,17 +145,7 @@ function AnalysisProgress({ step, text }: { step: number; text: string }) {
           aria-live="polite"
           aria-label="即時分析輸出"
         >
-          <Markdown
-            components={{
-              h1: ({ children }) => <h2 className="report-h2" style={{ fontSize: '0.85rem', margin: '0.3rem 0' }}>{children}</h2>,
-              h2: ({ children }) => <h2 className="report-h2" style={{ fontSize: '0.85rem', margin: '0.3rem 0' }}>{children}</h2>,
-              h3: ({ children }) => <h3 className="report-h3" style={{ fontSize: '0.8rem', margin: '0.2rem 0' }}>{children}</h3>,
-              p: ({ children }) => <p className="report-p" style={{ margin: '0.2rem 0' }}>{children}</p>,
-              strong: ({ children }) => <strong className="report-strong">{children}</strong>,
-            }}
-          >
-            {text.slice(-600)}
-          </Markdown>
+          <span className="whitespace-pre-wrap">{text.slice(-600)}</span>
           <span className="animate-pulse" style={{ color: 'var(--accent-2)' }}>█</span>
         </div>
       )}
@@ -174,7 +165,7 @@ const QUICK = [
 
 // ── Main Analysis Page ────────────────────────────────────────────────────────
 
-export default function Analysis() {
+export default function Analysis({ classic }: { classic: boolean }) {
   const [searchParams] = useSearchParams()
   const { symbol: pathSymbol } = useParams()
   const [symbol, setSymbol]   = useState('')
@@ -185,136 +176,100 @@ export default function Analysis() {
   const [streamText, setStreamText] = useState('')
   const [activeStep, setActiveStep] = useState(0)
 
-  const closeRef   = useRef<(() => void) | null>(null)
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const active = useRef<AbortController | null>(null)
   const formRef = useRef<HTMLFormElement | null>(null)
-  const progressRef = useRef<HTMLDivElement | null>(null)
   const resultRef = useRef<HTMLDivElement | null>(null)
 
-  // ── 核心分析函式（可從表單或 URL params 呼叫）────────────
-  const startAnalysis = useCallback((sym: string, mkt: string) => {
+  const stop = useCallback(() => {
+    active.current?.abort()
+    active.current = null
+  }, [])
+
+  const startAnalysis = useCallback(async (sym: string, mkt: string) => {
     if (!sym) return
-    const token = getToken() || undefined
-
-    // 清除上一次
-    closeRef.current?.()
-    if (timeoutRef.current) clearTimeout(timeoutRef.current)
-
+    stop()
+    const controller = new AbortController()
+    const { signal } = controller
+    active.current = controller
     setLoading(true)
     setError(null)
     setResult(null)
     setStreamText('')
     setActiveStep(0)
     window.requestAnimationFrame(() => {
-      progressRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      if (!signal.aborted) formRef.current?.scrollIntoView({ block: 'nearest' })
     })
 
-    // 90 秒超時守衛
-    timeoutRef.current = setTimeout(() => {
-      closeRef.current?.()
-      setLoading(false)
-      setError('分析逾時（3 分鐘），伺服器可能繁忙，請稍後重試')
-    }, ANALYSIS_TIMEOUT_MS)
-
-    const clearGuard = () => {
-      if (timeoutRef.current) { clearTimeout(timeoutRef.current); timeoutRef.current = null }
-    }
-
-    // 每次收到 SSE 事件就重置超時計時器（後端有在處理就不超時）
+    let timer: ReturnType<typeof setTimeout> | undefined
     const resetGuard = () => {
-      if (timeoutRef.current) clearTimeout(timeoutRef.current)
-      timeoutRef.current = setTimeout(() => {
-        closeRef.current?.()
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        if (signal.aborted) return
+        stop()
         setLoading(false)
-        setError('分析逾時（3 分鐘），伺服器可能繁忙，請稍後重試')
+        setStreamText('')
+        setError('分析逾時（3 分鐘），請稍後重試')
       }, ANALYSIS_TIMEOUT_MS)
     }
-
+    signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+    resetGuard()
     try {
-      closeRef.current = streamAnalysis(
-        sym, mkt,
-        (chunk) => {
-          resetGuard() // 有活動就重置超時
-          setStreamText(prev => prev + chunk)
-          if (chunk.includes('仲裁') || chunk.includes('arbitrat')) setActiveStep(3)
-          else if (chunk.includes('報告') || chunk.includes('結論')) setActiveStep(4)
-          else setActiveStep(s => Math.max(s, 2))
-        },
-        (data) => {
-          clearGuard()
-          setResult({
-            status: 'completed',
-            final_report: data.final_report,
-            rating: data.rating,
-            confidence: data.confidence,
-            report_id: data.report_id,
-          })
-          setLoading(false)
-          window.requestAnimationFrame(() => {
-            resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          })
-        },
-        async () => {
-          // SSE 斷線 → fallback POST
-          clearGuard()
-          try {
-            const res = await triggerAnalysis(sym, mkt, token)
-            setResult(res)
-            window.requestAnimationFrame(() => {
-              resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-            })
-          } catch (err) {
-            setError(err instanceof Error ? err.message : String(err))
-          } finally {
-            setLoading(false)
-          }
-        },
-        (stage) => {
-          resetGuard() // 有狀態更新就重置超時
-          const stageMap: Record<string, number> = {
-            data: 0, agents: 1, arbitration: 3, report: 4,
-          }
-          if (stage in stageMap) setActiveStep(stageMap[stage])
-        },
-        token,
-      )
-    } catch {
-      clearGuard()
-      triggerAnalysis(sym, mkt, token)
-        .then(res => {
-          setResult(res)
-          window.requestAnimationFrame(() => {
-            resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          })
-        })
-        .catch(err => setError(err instanceof Error ? err.message : String(err)))
-        .finally(() => setLoading(false))
+      const result = await streamAnalysis(sym, mkt, signal, chunk => {
+        if (signal.aborted) return
+        resetGuard()
+        setStreamText(prev => prev + chunk)
+        setActiveStep(4)
+      }, stage => {
+        if (signal.aborted) return
+        resetGuard()
+        const steps: Record<string, number> = { data: 0, grounding: 1, agents: 2, arbitration: 3, report: 4 }
+        if (stage in steps) setActiveStep(steps[stage])
+      }, getToken() || undefined)
+      if (signal.aborted) return
+      setResult(result)
+      window.requestAnimationFrame(() => {
+        if (!signal.aborted) resultRef.current?.scrollIntoView({ block: 'start' })
+      })
+    } catch (err) {
+      if (signal.aborted) return
+      setStreamText('')
+      setError(err instanceof Error ? err.message : '分析失敗')
+    } finally {
+      clearTimeout(timer)
+      if (!signal.aborted) setLoading(false)
     }
-  }, [])
+  }, [stop])
 
-  // ── 從 URL params 自動填入並觸發 ─────────────────────────
+  const routeSymbol = (searchParams.get('symbol') || pathSymbol || '').trim().toUpperCase()
+  const routeMarket = (searchParams.get('market') || 'TW').toUpperCase()
   useEffect(() => {
-    const sym = (searchParams.get('symbol') || pathSymbol || '').toUpperCase()
-    const mkt = searchParams.get('market')?.toUpperCase() ?? 'TW'
-    if (sym) {
-      setSymbol(sym)
-      setMarket(mkt)
-      startAnalysis(sym, mkt)
+    setSymbol(routeSymbol)
+    setMarket(routeMarket)
+    setLoading(false)
+    setResult(null)
+    setStreamText('')
+    setError(null)
+    // StrictMode 的首次測試掛載會在下一個事件迴圈前清理，避免重複送出。
+    const timer = setTimeout(() => {
+      if (routeSymbol) void startAnalysis(routeSymbol, routeMarket)
+    }, 0)
+    return () => {
+      clearTimeout(timer)
+      stop()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])   // 只在首次掛載時執行
+  }, [routeSymbol, routeMarket, startAnalysis, stop])
 
   const handleSubmit = useCallback((e: React.FormEvent) => {
     e.preventDefault()
-    startAnalysis(symbol.trim().toUpperCase(), market)
+    void startAnalysis(symbol.trim().toUpperCase(), market)
   }, [symbol, market, startAnalysis])
 
   const handleCancel = useCallback(() => {
-    closeRef.current?.()
-    if (timeoutRef.current) { clearTimeout(timeoutRef.current); timeoutRef.current = null }
+    stop()
     setLoading(false)
+    setStreamText('')
     setError(null)
-  }, [])
+  }, [stop])
 
   const displayReport = result?.final_report || streamText || null
 
@@ -324,17 +279,18 @@ export default function Analysis() {
       {/* Header */}
       <section className="analysis-hero-panel">
         <div className="analysis-hero-panel__copy">
-          <div className="hero-badge-row">
+          {!classic && <MarketScene/>}
+          {!classic ? <div className="kicker"><i/> EQUITY RESEARCH</div> : <div className="hero-badge-row">
             <span className="hero-badge hero-badge--accent">30 秒先看結論</span>
             <span className="hero-badge">先結論後理由</span>
-          </div>
+          </div>}
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2.5">
               <Search size={22} style={{ color: 'var(--accent-2)' }} aria-hidden />
               <span className="text-gradient">股票深度分析</span>
             </h1>
             <p className="text-sm mt-2" style={{ color: 'var(--t3)', maxWidth: '56ch' }}>
-              輸入代號後，先拿到快速結論、建議動作、風險等級、信心度與三個關鍵原因；如果第一屏就不值得，就不用浪費時間往下看。
+              選擇市場與代號，查看趨勢、風險和分析依據。
             </p>
           </div>
 
@@ -350,6 +306,7 @@ export default function Analysis() {
                 <input
                   type="text"
                   value={symbol}
+                  disabled={loading}
                   onChange={e => setSymbol(e.target.value)}
                   placeholder="輸入股票代號，例如 2330 或 AAPL"
                   className="input-field pl-9 font-mono"
@@ -361,6 +318,7 @@ export default function Analysis() {
               </div>
               <select
                 value={market}
+                disabled={loading}
                 onChange={e => setMarket(e.target.value)}
                 className="input-field sm:w-24"
                 aria-label="市場選擇"
@@ -371,8 +329,9 @@ export default function Analysis() {
               </select>
               {loading ? (
                 <button
+                  key="cancel"
                   type="button"
-                  onClick={handleCancel}
+                  onClick={event => { event.preventDefault(); handleCancel() }}
                   className="sm:w-32 flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition-all cursor-pointer"
                   style={{ background: 'rgba(248,81,73,0.12)', color: 'var(--bear)', border: '1px solid rgba(248,81,73,0.25)' }}
                 >
@@ -380,6 +339,7 @@ export default function Analysis() {
                 </button>
               ) : (
                 <button
+                  key="submit"
                   type="submit"
                   disabled={!symbol.trim()}
                   className="btn-primary sm:w-32 flex items-center justify-center gap-2"
@@ -395,7 +355,7 @@ export default function Analysis() {
                 <button
                   key={sym}
                   type="button"
-                  onClick={() => { setSymbol(sym); setMarket(mkt) }}
+                  onClick={() => { handleCancel(); setResult(null); setSymbol(sym); setMarket(mkt) }}
                   className="px-2.5 py-0.5 rounded font-mono text-xs cursor-pointer transition-all"
                   style={{
                     background: 'rgba(148,163,184,0.06)',
@@ -426,7 +386,7 @@ export default function Analysis() {
               <p>真的有興趣再往下看完整報告；第一屏不適合就直接換下一檔。</p>
             </div>
           </div>
-          {pathSymbol && !loading && !result && !error && !streamText && (
+          {classic && pathSymbol && !loading && !result && !error && !streamText && (
             <div className="soft-status-note">
               目前還沒有 {pathSymbol.toUpperCase()} 的現成報告，已幫你把代號帶進來；直接按 AI 分析就能開始。
             </div>
@@ -452,7 +412,7 @@ export default function Analysis() {
       </section>
       {/* Progress */}
       {loading && (
-        <div ref={progressRef} className="space-y-3">
+        <div className="space-y-3">
           <div className="soft-status-note">分析中，畫面會自動帶你往下看目前進度。</div>
           <AnalysisProgress step={activeStep} text={streamText} />
         </div>
@@ -470,23 +430,12 @@ export default function Analysis() {
         </div>
       )}
 
-      {/* Budget exceeded */}
-      {result?.status === 'budget_exceeded' && (
-        <div
-          className="glass-card p-4"
-          style={{ borderColor: 'rgba(234,179,8,0.25)' }}
-          role="alert"
-        >
-          <span className="text-sm" style={{ color: 'var(--gold)' }}>{result.message}</span>
-        </div>
-      )}
-
       {/* Result */}
       {(result?.status === 'completed' || displayReport) && (
-        <div ref={resultRef} className="space-y-4 animate-slide-up">
+        <div ref={resultRef} className="scroll-mt-20 space-y-4 animate-slide-up">
 
           {/* Rating Summary */}
-          <div className="glass-card p-5">
+          {(result?.rating || result?.confidence != null || result?.report_id) && <div className="glass-card p-5">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4 flex-wrap">
                 {result?.rating && (
@@ -521,33 +470,14 @@ export default function Analysis() {
                 </span>
               )}
             </div>
-          </div>
+          </div>}
 
           {/* Full Report */}
           {displayReport && (
             <Section title="完整分析報告" icon={FileText}>
-              <article
-                className="report-content max-w-none text-sm leading-relaxed"
-                aria-label="AI 分析報告"
-              >
-                <Markdown
-                  components={{
-                    h1: ({ children }) => <h2 className="report-h2">{children}</h2>,
-                    h2: ({ children }) => <h2 className="report-h2">{children}</h2>,
-                    h3: ({ children }) => <h3 className="report-h3">{children}</h3>,
-                    h4: ({ children }) => <h4 className="report-h4">{children}</h4>,
-                    p: ({ children }) => <p className="report-p">{children}</p>,
-                    ul: ({ children }) => <ul className="report-ul">{children}</ul>,
-                    ol: ({ children }) => <ol className="report-ol">{children}</ol>,
-                    li: ({ children }) => <li className="report-li">{children}</li>,
-                    strong: ({ children }) => <strong className="report-strong">{children}</strong>,
-                    hr: () => <div className="report-divider" />,
-                    blockquote: ({ children }) => <blockquote className="report-quote">{children}</blockquote>,
-                  }}
-                >
-                  {displayReport}
-                </Markdown>
-              </article>
+              <Suspense fallback={<p className="whitespace-pre-wrap">{displayReport}</p>}>
+                <ReportBody displayReport={displayReport}/>
+              </Suspense>
             </Section>
           )}
         </div>
@@ -577,7 +507,7 @@ export default function Analysis() {
             {QUICK.map(({ sym, mkt }) => (
               <button
                 key={sym}
-                onClick={() => { setSymbol(sym); setMarket(mkt) }}
+                onClick={() => { handleCancel(); setResult(null); setSymbol(sym); setMarket(mkt) }}
                 className="btn-ghost font-mono text-xs"
               >
                 {sym}

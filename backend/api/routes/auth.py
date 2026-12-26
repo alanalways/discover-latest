@@ -16,6 +16,7 @@ Dependencies:
 - require_admin()     — 強制要求 admin，否則 403
 """
 
+import asyncio
 import os
 import logging
 from typing import Optional
@@ -82,32 +83,19 @@ def _collect_admin_emails() -> set[str]:
 
 
 def _is_admin_user(user: dict) -> bool:
-    """檢查是否為 admin（繼承舊版 utils/auth.py 完整邏輯）。"""
-    admin_emails = _collect_admin_emails()
-
-    # 1. email 匹配
-    user_email = str(user.get("email") or "").strip().lower()
-    if user_email and user_email in admin_emails:
+    """Only verified addresses and server-managed Supabase claims grant access."""
+    email = str(user.get("email") or "").strip().lower()
+    if user.get("email_confirmed_at") and email in _collect_admin_emails():
         return True
-
-    # 2. metadata 檢查
-    metadata = user.get("user_metadata") if isinstance(user.get("user_metadata"), dict) else {}
-    app_metadata = user.get("app_metadata") if isinstance(user.get("app_metadata"), dict) else {}
-
-    if bool(metadata.get("is_admin")) or bool(app_metadata.get("is_admin")):
+    claims = user.get("app_metadata")
+    if not isinstance(claims, dict):
+        return False
+    if claims.get("is_admin") is True:
         return True
-
-    role = str(metadata.get("role") or app_metadata.get("role") or "").strip().lower()
-    if role in {"admin", "owner"}:
-        return True
-
-    roles = metadata.get("roles") if isinstance(metadata.get("roles"), list) else app_metadata.get("roles")
-    if isinstance(roles, list):
-        for item in roles:
-            if str(item or "").strip().lower() in {"admin", "owner"}:
-                return True
-
-    return False
+    roles = claims.get("roles")
+    roles = roles if isinstance(roles, list) else []
+    return any(str(role).strip().lower() in {"admin", "owner"}
+               for role in [claims.get("role"), *roles])
 
 
 # ─────────────────────────────────────────────────────────
@@ -186,7 +174,7 @@ def _user_dict_to_info(user: dict, access_token: str = "") -> UserInfo:
     email = user.get("email") or ""
     name = metadata.get("full_name") or metadata.get("name") or ""
     avatar = metadata.get("avatar_url") or metadata.get("picture") or ""
-    fallback_tier = str(metadata.get("tier") or app_metadata.get("tier") or "free").strip().lower() or "free"
+    fallback_tier = str(app_metadata.get("tier") or "free").strip().lower() or "free"
     tier = _resolve_effective_tier(user.get("id", ""), fallback_tier)
     is_admin = _is_admin_user(user)
     role = "admin" if is_admin else app_metadata.get("role", "user")
@@ -380,7 +368,7 @@ async def get_current_user(
     token = authorization.removeprefix("Bearer ").strip()
     if not token:
         return None
-    return resolve_user_from_token(token)
+    return await asyncio.to_thread(resolve_user_from_token, token)
 
 
 async def require_user(

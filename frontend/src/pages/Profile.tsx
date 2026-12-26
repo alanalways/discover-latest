@@ -1,3 +1,4 @@
+import { ClassicOnly } from '../components/Workspace'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
@@ -251,7 +252,7 @@ export default function Profile() {
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-5 py-6 space-y-5">
-      <div>
+      <ClassicOnly><div>
         <h1 className="text-xl font-bold flex items-center gap-2.5">
           <User size={20} style={{ color: 'var(--accent-2)' }} />
           <span className="text-gradient">會員中心</span>
@@ -259,7 +260,7 @@ export default function Profile() {
         <p className="text-xs mt-1" style={{ color: 'var(--t4)' }}>
           查看免費 Beta 權限、用量、提醒與持股狀態。
         </p>
-      </div>
+      </div></ClassicOnly>
 
       {error && (
         <div className="glass-card p-3 flex items-center gap-2" style={{ borderColor: 'var(--bear-bdr)' }}>

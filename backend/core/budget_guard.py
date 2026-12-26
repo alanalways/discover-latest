@@ -12,11 +12,12 @@ Gemini 每日預算守門。
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import logging
 import threading
 from datetime import date
 
-from backend.config import DAILY_GROUNDING_RPD_BUDGET, GEMINI_RATE_LIMITS
+from backend.config import DAILY_GROUNDING_RPD_BUDGET, GEMINI_RATE_LIMITS, GEMINI_TEXT_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,8 @@ class BudgetGuard:
     """Thread-safe Gemini daily budget guard。"""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._reserved = 0
         self._today = date.today()
         self._used: dict[str, int] = {model: 0 for model in GEMINI_RATE_LIMITS}
         self._total_used = 0
@@ -37,7 +39,7 @@ class BudgetGuard:
         self._maybe_reset()
 
         with self._lock:
-            projected = self._total_used + max(0, estimated_calls)
+            projected = self._total_used + self._reserved + max(0, estimated_calls)
             usage_pct = projected / DAILY_GROUNDING_RPD_BUDGET
 
             if usage_pct >= _BLOCK_THRESHOLD:
@@ -58,7 +60,21 @@ class BudgetGuard:
 
             return True, "OK"
 
-    def record_usage(self, model_name: str = "gemini-2.5-flash", calls: int = 1) -> None:
+    @contextmanager
+    def reserve(self, calls: int):
+        """Hold capacity until a response completes, fails or is cancelled."""
+        with self._lock:
+            allowed, reason = self.can_proceed(calls)
+            if allowed:
+                self._reserved += calls
+        try:
+            yield allowed, reason
+        finally:
+            if allowed:
+                with self._lock:
+                    self._reserved -= calls
+
+    def record_usage(self, model_name: str = GEMINI_TEXT_MODEL, calls: int = 1) -> None:
         self._maybe_reset()
         calls = max(0, int(calls))
         if calls == 0:
@@ -97,8 +113,9 @@ class BudgetGuard:
         logger.info("[BudgetGuard] Gemini 每日預算已重置")
 
     def _maybe_reset(self) -> None:
-        if date.today() != self._today:
-            self.reset()
+        with self._lock:
+            if date.today() != self._today:
+                self.reset()
 
 
 _guard_instance: BudgetGuard | None = None

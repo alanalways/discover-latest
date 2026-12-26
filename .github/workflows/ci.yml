@@ -1,45 +1,100 @@
-name: ci
+name: CI and Spaces deployment
 
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy this tested main commit to the production Hugging Face Space
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
-  backend-frontend-smoke:
-    runs-on: ubuntu-latest
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
         with:
-          python-version: '3.11'
-
-      - name: Install backend deps
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
-
-      - name: Python compile smoke test
-        run: |
-          python -m py_compile backend/main.py backend/config.py backend/api/routes/admin.py backend/api/routes/user.py backend/api/routes/market.py backend/api/routes/beta.py backend/core/user_rate_limiter.py backend/data/storage/supabase_client.py
-
-      - name: Run backend smoke tests
-        run: pytest -q tests/test_free_beta_smoke.py
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
-          node-version: '20'
-          cache: 'npm'
+          python-version-file: .python-version
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
           cache-dependency-path: frontend/package-lock.json
-
-      - name: Install frontend deps
+      - name: Validate locks and install verified Python dependencies
+        run: |
+          python -m pip install uv==0.13.9
+          bash scripts/lock.sh
+          git diff --exit-code -- requirements.lock requirements-dev.lock
+          uv venv --python "$(which python)" .venv
+          source .venv/bin/activate
+          uv pip sync --require-hashes requirements-dev.lock
+          uv pip check
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Check Python and run offline tests
+        run: |
+          ruff check --select E9,F63,F7,F82 backend tests scripts app.py
+          python -m compileall -q backend tests scripts app.py
+          python -m pytest -q tests --junitxml=results.xml
+          python tests/check_quota_postgres.py
+      - name: Install, lint and build the frontend
         working-directory: frontend
-        run: npm ci
+        run: |
+          npm ci --no-audit --no-fund
+          npm run lint
+          npm run build
+      - name: Check bundle budget and browser flows
+        run: |
+          python scripts/check_bundle.py
+          python -m playwright install --with-deps chromium
+          bash scripts/browser-test.sh
+      - name: Validate deployment file list
+        run: python scripts/deploy_space.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: test-results
+          path: results.xml
+          if-no-files-found: ignore
 
-      - name: Frontend build
-        working-directory: frontend
-        run: npm run build
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: docker build -t discover-latest:ci .
+      - run: bash scripts/container-test.sh discover-latest:ci
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main'
+    needs: [verify, container]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    concurrency:
+      group: production-space
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - run: python -m pip install --require-hashes -r requirements.lock
+      - name: Deploy and verify Space revision
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_ID: ${{ vars.HF_SPACE_ID }}
+        run: python scripts/deploy_space.py --publish

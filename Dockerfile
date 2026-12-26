@@ -1,42 +1,24 @@
-# syntax=docker/dockerfile:1
-# ── Stage 1：前端 build（使用官方 Node.js image，不需要額外安裝）──
-FROM node:20-slim AS frontend-builder
-
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS frontend-builder
 WORKDIR /app/frontend
-
-# 先只複製 package 定義，讓 layer cache 可重用
-COPY frontend/package*.json ./
-RUN --mount=type=cache,target=/root/.npm \
-    npm ci --no-audit --no-fund --cache /root/.npm
-
-# 複製源碼並 build
+COPY frontend/package.json frontend/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm --mount=type=secret,id=ca_bundle \
+    if [ -f /run/secrets/ca_bundle ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca_bundle; fi && \
+    npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
-# ── Stage 2：Python runtime ──────────────────────────────────────────
-FROM python:3.11-slim
-
+FROM python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d
 WORKDIR /app
-
-# 確保 Python 輸出立即 flush（Docker log 必要）
-ENV PYTHONUNBUFFERED=1
-ENV PYTHONDONTWRITEBYTECODE=1
-
-# 安裝 tzdata（Asia/Taipei 時區需要）
-RUN apt-get update && apt-get install -y --no-install-recommends tzdata && \
-    apt-get clean && rm -rf /var/lib/apt/lists/*
-
-# 安裝 Python 依賴
-COPY requirements.txt .
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --prefer-binary -r requirements.txt
-
-# 從 Stage 1 複製前端 build 產物
-COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
-
-# 複製整個後端（.dockerignore 控制排除項目）
-COPY . .
-
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+COPY requirements.lock ./
+RUN --mount=type=cache,target=/root/.cache/pip --mount=type=secret,id=ca_bundle \
+    if [ -f /run/secrets/ca_bundle ]; then export PIP_CERT=/run/secrets/ca_bundle; fi && \
+    pip install --require-hashes --prefer-binary -r requirements.lock && pip check
+RUN useradd --uid 1000 --create-home app
+ENV HOME=/home/app
+COPY --from=frontend-builder --chown=app:app /app/frontend/dist ./frontend/dist
+COPY --chown=app:app backend/ ./backend/
+COPY --chown=app:app app.py ./
+USER app
 EXPOSE 7860
-
 CMD ["python", "app.py"]

@@ -24,9 +24,8 @@ from backend.data.storage.supabase_client import (
     get_user_by_id,
     auth_admin_get_user_by_id,
     update_user_tier,
-    ensure_public_user_record,
     get_ai_usage_today,
-    increment_ai_usage,
+    consume_analysis_quota,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,16 +36,8 @@ _TIER_CACHE_MAXSIZE = 5000
 _tier_cache: dict[str, dict] = {}
 _tier_cache_lock = threading.Lock()
 
-# 每分鐘請求追蹤
-_minute_requests: dict[str, list[float]] = {}
-_MINUTE_BUCKET_MAX_USERS = 5000
-
-
 class UserRateLimiter:
     """使用者方案等級 Rate Limiter。"""
-
-    def __init__(self):
-        self._lock = threading.Lock()
 
     # ─── Tier 快取 ────────────────────────────────────────
 
@@ -85,21 +76,6 @@ class UserRateLimiter:
                 )
                 for uid, _ in stale[:max(1, len(_tier_cache) - _TIER_CACHE_MAXSIZE)]:
                     _tier_cache.pop(uid, None)
-
-    @staticmethod
-    def _prune_minute_requests(now: float) -> None:
-        if not _minute_requests:
-            return
-        stale = [uid for uid, ts in _minute_requests.items() if not ts or (now - max(ts)) >= 60]
-        for uid in stale:
-            _minute_requests.pop(uid, None)
-        if len(_minute_requests) > _MINUTE_BUCKET_MAX_USERS:
-            sorted_users = sorted(
-                _minute_requests.items(),
-                key=lambda kv: max(kv[1]) if kv[1] else 0.0,
-            )
-            for uid, _ in sorted_users[:max(1, len(_minute_requests) - _MINUTE_BUCKET_MAX_USERS)]:
-                _minute_requests.pop(uid, None)
 
     @staticmethod
     def _parse_expires_at(raw: Optional[str]) -> Optional[datetime]:
@@ -152,7 +128,7 @@ class UserRateLimiter:
         # Fallback: 查 auth.users metadata
         if tier not in TIER_LIMITS:
             auth_user = auth_admin_get_user_by_id(user_id) or {}
-            metadata = auth_user.get("user_metadata") if isinstance(auth_user.get("user_metadata"), dict) else {}
+            metadata = auth_user.get("app_metadata") if isinstance(auth_user.get("app_metadata"), dict) else {}
             metadata_tier = (metadata.get("tier") or "").strip().lower()
             if metadata_tier in TIER_LIMITS:
                 tier = metadata_tier
@@ -180,48 +156,16 @@ class UserRateLimiter:
             return beta_tier
         return tier if tier in TIER_LIMITS else "free"
 
-    def can_make_request(self, user_id: str) -> tuple[bool, str]:
-        """檢查是否可發起 AI 請求（不記錄用量）。"""
-        actual_tier = self.check_and_downgrade(user_id)
-        effective_tier = self._get_effective_tier(actual_tier)
-        limits = TIER_LIMITS.get(effective_tier, TIER_LIMITS["free"])
-
-        ensure_public_user_record(user_id)
-        today_usage = get_ai_usage_today(user_id)
-        if today_usage >= limits["daily_limit"]:
-            return False, f"今日 AI 使用次數已達上限（{limits['daily_limit']} 次）"
-
-        now = time.time()
-        self._prune_minute_requests(now)
-        if user_id not in _minute_requests:
-            _minute_requests[user_id] = []
-        _minute_requests[user_id] = [t for t in _minute_requests[user_id] if now - t < 60]
-
-        if len(_minute_requests[user_id]) >= limits["per_minute"]:
-            return False, f"請求過於頻繁，請稍後再試（每分鐘 {limits['per_minute']} 次）"
-
-        return True, ""
-
-    def record_request(self, user_id: str) -> bool:
-        """記錄一次 AI 使用。"""
-        ensure_public_user_record(user_id)
-        increment_ai_usage(user_id)
-
-        now = time.time()
-        self._prune_minute_requests(now)
-        if user_id not in _minute_requests:
-            _minute_requests[user_id] = []
-        _minute_requests[user_id].append(now)
-        return True
-
     def acquire_request(self, user_id: str) -> tuple[bool, str]:
-        """原子性地檢查並記錄用量（避免 race condition）。"""
-        with self._lock:
-            allowed, reason = self.can_make_request(user_id)
-            if not allowed:
-                return False, reason
-            self.record_request(user_id)
-            return True, ""
+        """由同一筆 PostgreSQL 交易檢查並扣除每日與滾動分鐘額度。"""
+        tier = self._get_effective_tier(self.check_and_downgrade(user_id))
+        limits = TIER_LIMITS[tier]
+        result = consume_analysis_quota(user_id, limits["daily_limit"], limits["per_minute"])
+        if result == "minute":
+            return False, f"請求過於頻繁，請稍後再試（每分鐘 {limits['per_minute']} 次）"
+        if result == "daily":
+            return False, f"今日 AI 使用次數已達上限（{limits['daily_limit']} 次）"
+        return True, ""
 
     def get_user_tier_info(self, user_id: str) -> dict:
         """回傳使用者實際 / Beta 生效方案資訊。"""

@@ -1,3 +1,4 @@
+import { ClassicOnly } from '../components/Workspace'
 import { useEffect, useMemo, useState } from 'react'
 import {
   Activity,
@@ -538,13 +539,13 @@ export default function Admin() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-5 py-6 space-y-5">
-      <div>
+      <ClassicOnly><div>
         <h1 className="text-2xl font-bold flex items-center gap-2.5">
           <ShieldCheck size={22} style={{ color: 'var(--accent-2)' }} />
           <span className="text-gradient">管理後台</span>
         </h1>
         <p className="text-sm mt-1" style={{ color: 'var(--t4)' }}>我先幫你把營運需要的資訊收在同一頁，之後你看數字就能判斷下一步。</p>
-      </div>
+      </div></ClassicOnly>
 
       <div className="admin-tabs">
         {TABS.map((item) => {

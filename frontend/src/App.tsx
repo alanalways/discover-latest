@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { BrowserRouter, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import {
+  Palette,
   BarChart2,
   LayoutDashboard,
   LogIn,
@@ -16,14 +17,17 @@ import {
   X,
 } from 'lucide-react'
 
-import Dashboard from './pages/Dashboard'
-import Analysis from './pages/Analysis'
-import Scanner from './pages/Scanner'
-import Accuracy from './pages/Accuracy'
-import Watchlist from './pages/Watchlist'
-import Profile from './pages/Profile'
-import Backtest from './pages/Backtest'
-import Admin from './pages/Admin'
+import { ClassicMode, Workspace } from './components/Workspace'
+import MarketHome from './pages/MarketHome'
+
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const Analysis = lazy(() => import('./pages/Analysis'))
+const Scanner = lazy(() => import('./pages/Scanner'))
+const Accuracy = lazy(() => import('./pages/Accuracy'))
+const Watchlist = lazy(() => import('./pages/Watchlist'))
+const Profile = lazy(() => import('./pages/Profile'))
+const Backtest = lazy(() => import('./pages/Backtest'))
+const Admin = lazy(() => import('./pages/Admin'))
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? ''
 
@@ -71,6 +75,12 @@ function getSavedUser(): SavedUser | null {
   }
 }
 
+function RouteScroll() {
+  const { pathname } = useLocation()
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }) }, [pathname])
+  return null
+}
+
 function OAuthCallbackHandler() {
   const navigate = useNavigate()
 
@@ -114,7 +124,7 @@ function OAuthCallbackHandler() {
   return null
 }
 
-function NavBar() {
+function NavBar({ classic, toggle }: { classic: boolean, toggle: () => void }) {
   const [open, setOpen] = useState(false)
   const { pathname } = useLocation()
   const [loggedIn, setLoggedIn] = useState(!!getToken())
@@ -204,16 +214,6 @@ function NavBar() {
         </nav>
 
         <div className="hidden md:flex items-center gap-2">
-          <div
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md"
-            style={{ background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.15)' }}
-          >
-            <div className="live-dot live-dot-bull" style={{ width: 5, height: 5 }} />
-            <span className="font-mono text-[10px] font-semibold" style={{ color: 'var(--bull)' }}>
-              AI ONLINE
-            </span>
-          </div>
-
           {secondaryNav.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
@@ -247,6 +247,9 @@ function NavBar() {
           )}
         </div>
 
+        <button className="theme-switch" onClick={toggle} aria-label={classic ? '切換新版' : '切換原版'}>
+          <Palette size={15}/>{classic ? '新版' : '原版'}
+        </button>
         <button
           className="md:hidden p-2 rounded-lg cursor-pointer transition-colors"
           style={{ color: 'var(--t3)', background: 'transparent', border: 'none' }}
@@ -424,23 +427,35 @@ function RequireAdmin({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
+  const [classic, setClassic] = useState(() => localStorage.getItem('dl_theme') === 'classic')
+  const toggle = () => {
+    localStorage.setItem('dl_theme', classic ? 'desk' : 'classic')
+    setClassic(!classic)
+  }
   return (
     <BrowserRouter>
       <OAuthCallbackHandler />
-      <div className="min-h-screen flex flex-col" style={{ background: 'var(--bg-1)' }}>
-        <NavBar />
+      <RouteScroll />
+      <div className={`min-h-screen flex flex-col ${classic ? "classic" : "studio"}`} style={{ background: 'var(--bg-1)' }}>
+        <NavBar classic={classic} toggle={toggle} />
         <main className="flex-1 pb-16">
+          <ClassicMode.Provider value={classic}>
+          <Workspace>
+          <Suspense fallback={<div role="status" className="route-loader">載入中…</div>}>
           <Routes>
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/" element={classic ? <Dashboard /> : <MarketHome />} />
             <Route path="/accuracy" element={<Accuracy />} />
-            <Route path="/analysis" element={<Analysis />} />
-            <Route path="/analysis/:symbol" element={<Analysis />} />
+            <Route path="/analysis" element={<Analysis classic={classic} />} />
+            <Route path="/analysis/:symbol" element={<Analysis classic={classic} />} />
             <Route path="/scanner" element={<Scanner />} />
             <Route path="/backtest" element={<Backtest />} />
             <Route path="/watchlist" element={<RequireAuth><Watchlist /></RequireAuth>} />
             <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
             <Route path="/admin" element={<RequireAdmin><Admin /></RequireAdmin>} />
           </Routes>
+          </Suspense>
+          </Workspace>
+          </ClassicMode.Provider>
         </main>
         <footer className="py-5 text-center" style={{ borderTop: '1px solid var(--bdr-1)' }}>
           <p className="font-mono text-xs" style={{ color: 'var(--t4)' }}>

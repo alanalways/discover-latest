@@ -46,6 +46,15 @@ class WatchlistUpdate(BaseModel):
 # 內部：取得或建立 user_prefs
 # ─────────────────────────────────────────────────────────
 
+def _check_limit(user_id: str, count: int) -> None:
+    from backend.core.user_rate_limiter import get_user_rate_limiter
+    info = get_user_rate_limiter().get_user_tier_info(user_id)
+    tier = info.get("effective_tier", info.get("actual_tier", "free"))
+    limit = WATCHLIST_LIMITS.get(tier, WATCHLIST_LIMITS["free"])
+    if count > limit:
+        raise HTTPException(403, f"自選股上限為 {limit} 支，請先移除舊股票")
+
+
 def _get_or_create_prefs(client, user_id: str) -> dict:
     """取得使用者偏好，不存在時建立預設值。"""
     try:
@@ -72,7 +81,7 @@ def _get_or_create_prefs(client, user_id: str) -> dict:
 
     except Exception as e:
         logger.error(f"[Watchlist] get_or_create_prefs 失敗: {e}")
-        return {"user_id": user_id, "watchlist": []}
+        raise HTTPException(503, "無法讀取自選股") from e
 
 
 # ─────────────────────────────────────────────────────────
@@ -80,7 +89,7 @@ def _get_or_create_prefs(client, user_id: str) -> dict:
 # ─────────────────────────────────────────────────────────
 
 @router.get("")
-async def get_watchlist(user: UserInfo = Depends(require_user)):
+def get_watchlist(user: UserInfo = Depends(require_user)):
     """取得目前使用者的自選股清單。"""
     client = get_client()
     if not client:
@@ -91,7 +100,7 @@ async def get_watchlist(user: UserInfo = Depends(require_user)):
 
 
 @router.put("")
-async def update_watchlist(
+def update_watchlist(
     body: WatchlistUpdate,
     user: UserInfo = Depends(require_user),
 ):
@@ -100,6 +109,7 @@ async def update_watchlist(
     if not client:
         raise HTTPException(status_code=503, detail="Database unavailable")
 
+    _check_limit(user.user_id, len(body.items))
     items = [i.model_dump() for i in body.items]
 
     try:
@@ -110,11 +120,11 @@ async def update_watchlist(
         return {"watchlist": items, "count": len(items)}
     except Exception as e:
         logger.error(f"[Watchlist] update 失敗: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(503, "無法儲存自選股") from e
 
 
 @router.post("/add")
-async def add_to_watchlist(
+def add_to_watchlist(
     item: WatchlistItem,
     user: UserInfo = Depends(require_user),
 ):
@@ -124,7 +134,7 @@ async def add_to_watchlist(
         raise HTTPException(status_code=503, detail="Database unavailable")
 
     prefs    = _get_or_create_prefs(client, user.user_id)
-    watchlist: list = prefs.get("watchlist") or []
+    watchlist = list(prefs.get("watchlist") or [])
 
     new_entry = item.model_dump()
 
@@ -135,20 +145,7 @@ async def add_to_watchlist(
         for w in watchlist
     )
     if not already_exists:
-        from backend.core.user_rate_limiter import get_user_rate_limiter
-        tier_info = get_user_rate_limiter().get_user_tier_info(user.user_id)
-        actual_tier = tier_info.get("actual_tier", "free")
-        effective_tier = tier_info.get("effective_tier", actual_tier)
-        max_items = WATCHLIST_LIMITS.get(effective_tier, WATCHLIST_LIMITS["free"])
-        if len(watchlist) >= max_items:
-            tier_label = effective_tier
-            if effective_tier != actual_tier:
-                tier_label = f"{actual_tier}（Beta 體驗中依 {effective_tier} 上限計算）"
-            raise HTTPException(
-                status_code=403,
-                detail=f"自選股已達上限 {max_items} 支（{tier_label} 方案），請先移除舊股票後再加入",
-            )
-
+        _check_limit(user.user_id, len(watchlist) + 1)
         watchlist.append(new_entry)
         try:
             client.table("user_prefs").upsert(
@@ -156,13 +153,13 @@ async def add_to_watchlist(
                 on_conflict="user_id",
             ).execute()
         except Exception as e:
-            logger.error(f"[Watchlist] add {item.symbol} 失敗: {e}")
+            raise HTTPException(503, "無法儲存自選股") from e
 
     return {"watchlist": watchlist, "count": len(watchlist)}
 
 
 @router.delete("/{symbol}")
-async def remove_from_watchlist(
+def remove_from_watchlist(
     symbol: str,
     market: str = "TW",
     user:   UserInfo = Depends(require_user),
@@ -189,4 +186,4 @@ async def remove_from_watchlist(
         return {"watchlist": updated, "count": len(updated)}
     except Exception as e:
         logger.error(f"[Watchlist] delete {symbol} 失敗: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(503, "無法儲存自選股") from e

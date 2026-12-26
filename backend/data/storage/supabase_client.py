@@ -411,8 +411,16 @@ def ensure_public_user_record(user_id: str) -> bool:
 # AI 使用量追蹤（繼承舊版邏輯）
 # ─────────────────────────────────────────────────────────
 
-_ai_usage_mem: dict[str, dict] = {}
-_ai_usage_lock = threading.Lock()
+class QuotaUnavailable(Exception):
+    """Supabase 無法確認用量，禁止將失敗視為零用量。"""
+
+
+def quota_db_ready() -> bool:
+    if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
+        return False
+    rows = rest_request("GET", "ai_usage", params={"select": "count", "limit": "0"},
+                        use_service_key=True, silent=True)
+    return rows == []
 
 
 def _today_str() -> str:
@@ -437,61 +445,28 @@ def get_ai_usage_today(user_id: str) -> int:
         },
         use_service_key=True, silent=True,
     )
-    if isinstance(result, list) and result:
-        try:
-            return int(result[0].get("count", 0))
-        except (ValueError, TypeError):
-            pass
-
-    # 記憶體 fallback
-    with _ai_usage_lock:
-        mem = _ai_usage_mem.get(user_id, {})
-        if mem.get("date") == today:
-            return mem.get("count", 0)
-    return 0
+    if result == []:
+        return 0
+    if isinstance(result, list) and len(result) == 1 and isinstance(result[0], dict):
+        count = result[0].get("count")
+        if type(count) is int and count >= 0:
+            return count
+    raise QuotaUnavailable()
 
 
-def increment_ai_usage(user_id: str) -> bool:
-    """遞增使用者今日 AI 使用量。"""
-    today = _today_str()
-
-    # 先確保 user 記錄存在
-    ensure_public_user_record(user_id)
-
-    # DB upsert
-    try:
-        # 嘗試 RPC
-        client = get_client()
-        if client:
-            try:
-                client.rpc("increment_ai_usage", {
-                    "p_user_id": user_id,
-                    "p_date": today,
-                }).execute()
-                return True
-            except Exception:
-                pass
-
-        # Fallback: 查+改
-        current = get_ai_usage_today(user_id)
-        rest_request(
-            "POST", "ai_usage",
-            params={"on_conflict": "user_id,date"},
-            json={"user_id": user_id, "date": today, "count": current + 1},
-            use_service_key=True, silent=True,
-        )
-        return True
-    except Exception:
-        pass
-
-    # 記憶體 fallback
-    with _ai_usage_lock:
-        mem = _ai_usage_mem.get(user_id, {})
-        if mem.get("date") != today:
-            mem = {"date": today, "count": 0}
-        mem["count"] = mem.get("count", 0) + 1
-        _ai_usage_mem[user_id] = mem
-    return True
+def consume_analysis_quota(user_id: str, daily_limit: int, minute_limit: int) -> str:
+    """只送一次。逾時時交易可能已提交，不能重試或改用本機計數。"""
+    if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
+        raise QuotaUnavailable()
+    result = rest_request(
+        "POST", "rpc/consume_analysis_quota",
+        json={"p_user_id": user_id, "p_daily_limit": daily_limit, "p_minute_limit": minute_limit},
+        use_service_key=True, silent=True,
+    )
+    if result not in ("accepted", "minute", "daily"):
+        _log_throttled("quota_rpc", "[Supabase] 無法確認 AI 額度，請檢查連線及 005 遷移")
+        raise QuotaUnavailable()
+    return result
 
 
 # ─────────────────────────────────────────────────────────

@@ -12,7 +12,7 @@ backend/api/routes/market.py
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, HTTPException
 
 from backend.config import (
     BETA_LABEL,
@@ -44,29 +44,29 @@ async def product_config():
 
 
 @router.get("/overview")
-async def market_overview():
+def market_overview():
     """完整市場概覽（指數 + Top 20 + 開盤狀態）。"""
     try:
         from backend.services.market_overview import get_full_overview
         return get_full_overview()
     except Exception as e:
         logger.error(f"[Market] overview 失敗: {e}")
-        return {"error": str(e)}
+        raise HTTPException(502, "行情服務暫時無法使用") from e
 
 
 @router.get("/indices")
-async def market_indices():
+def market_indices():
     """主要指數與 ETF 報價。"""
     try:
         from backend.services.market_overview import get_indices
         return get_indices()
     except Exception as e:
         logger.error(f"[Market] indices 失敗: {e}")
-        return {"error": str(e)}
+        raise HTTPException(502, "行情服務暫時無法使用") from e
 
 
 @router.get("/top20")
-async def market_top20(
+def market_top20(
     market: str = Query(default="tw", description="tw / us"),
 ):
     """Top 20 個股（按漲幅排序）。"""
@@ -76,26 +76,26 @@ async def market_top20(
         return {"market": market, "items": items}
     except Exception as e:
         logger.error(f"[Market] top20 失敗: {e}")
-        return {"error": str(e), "items": []}
+        raise HTTPException(502, "行情服務暫時無法使用") from e
 
 
 @router.get("/macro")
-async def macro_indicators():
+def macro_indicators():
     """宏觀市場指標（VIX, 美債, 美元, 油金）。"""
     try:
         from backend.services.macro_context import get_macro_context
         return get_macro_context()
     except Exception as e:
         logger.error(f"[Market] macro 失敗: {e}")
-        return {"error": str(e)}
+        raise HTTPException(502, "行情服務暫時無法使用") from e
 
 
 @router.get("/hours")
-async def market_hours():
+def market_hours():
     """台美股開盤狀態。"""
     try:
         from backend.services.market_overview import get_market_hours_snapshot
         return get_market_hours_snapshot()
     except Exception as e:
         logger.error(f"[Market] hours 失敗: {e}")
-        return {"error": str(e)}
+        raise HTTPException(502, "行情服務暫時無法使用") from e

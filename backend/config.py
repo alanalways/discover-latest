@@ -42,52 +42,35 @@ GEMINI_API_KEY: str = GEMINI_API_KEYS_LIST[0] if GEMINI_API_KEYS_LIST else ""
 if GEMINI_API_KEYS_LIST:
     source = "GEMINI_API_KEYS" if os.getenv("GEMINI_API_KEYS") else "GEMINI_API_KEY"
     logger.warning(
-        "[Config] Gemini key pool loaded from %s, count=%d, prefixes=%s",
+        "[Config] Gemini key pool loaded from %s, count=%d",
         source,
         len(GEMINI_API_KEYS_LIST),
-        [f"{key[:8]}..." for key in GEMINI_API_KEYS_LIST],
     )
 else:
     logger.warning("[Config] Gemini key NOT found in env")
 
-GEMINI_FLASH: str = "gemini-2.5-flash"
-GEMINI_FLASH_LITE: str = "gemini-2.5-flash-lite"
-GEMINI_PRO: str = "gemini-2.5-pro"
-GEMINI_3_FLASH: str = "gemini-3-flash-preview"
-GEMINI_3_1_FLASH_LITE: str = "gemini-3.1-flash-lite-preview"
+# Free-tier text generation and Search have different eligibility.
+# https://ai.google.dev/gemini-api/docs/pricing
+GEMINI_TEXT_MODEL = "gemini-4-hydrogen"
+GEMINI_TEXT_FALLBACK = "gemini-3.8-flash"
+GEMINI_GROUNDING_MODEL = "gemini-2.5-flash-lite"
+GEMINI_GROUNDING_ENABLED_MODELS = {GEMINI_GROUNDING_MODEL}
 
-GEMINI_GROUNDING_MODEL: str = GEMINI_FLASH
-GEMINI_GROUNDING_ENABLED_MODELS: set[str] = {GEMINI_FLASH, GEMINI_FLASH_LITE}
-
-# 以 free tier 安全值為主；實際值可再依 AI Studio 專案設定覆寫
-GEMINI_RATE_LIMITS: dict[str, dict[str, int | bool]] = {
-    GEMINI_FLASH: {"rpm": 5, "rpd": 20, "tpm": 250_000, "supports_grounding": True},
-    GEMINI_FLASH_LITE: {"rpm": 10, "rpd": 20, "tpm": 250_000, "supports_grounding": True},
-    GEMINI_PRO: {"rpm": 4, "rpd": 20, "tpm": 250_000, "supports_grounding": False},
-    GEMINI_3_FLASH: {"rpm": 5, "rpd": 20, "tpm": 250_000, "supports_grounding": False},
-    GEMINI_3_1_FLASH_LITE: {"rpm": 10, "rpd": 200, "tpm": 250_000, "supports_grounding": False},
+# Application ceilings, not Google quota guarantees.
+GEMINI_RATE_LIMITS = {
+    GEMINI_TEXT_MODEL: {"rpm": 5, "rpd": 20, "tpm": 250_000, "supports_grounding": False},
+    GEMINI_TEXT_FALLBACK: {"rpm": 5, "rpd": 20, "tpm": 250_000, "supports_grounding": False},
+    GEMINI_GROUNDING_MODEL: {"rpm": 10, "rpd": 20, "tpm": 250_000, "supports_grounding": True},
 }
 
-AGENT_MODEL_MAP: dict[str, str] = {
-    "batch_grounding": GEMINI_FLASH,
-    "arbitrator": GEMINI_3_FLASH,
-    "chief_analyst": GEMINI_3_FLASH,
-    "scanner": GEMINI_3_1_FLASH_LITE,
+AGENT_MODEL_MAP = {
+    "batch_grounding": GEMINI_GROUNDING_MODEL,
+    "arbitrator": GEMINI_TEXT_MODEL,
+    "chief_analyst": GEMINI_TEXT_MODEL,
+    "scanner": GEMINI_TEXT_MODEL,
 }
-
-FALLBACK_MODEL: dict[str, str] = {
-    GEMINI_3_FLASH: GEMINI_PRO,
-    GEMINI_PRO: GEMINI_FLASH,
-    GEMINI_FLASH: GEMINI_FLASH_LITE,
-    GEMINI_3_1_FLASH_LITE: GEMINI_FLASH_LITE,
-}
-
-ANALYSIS_GEMINI_MODELS: set[str] = {
-    GEMINI_FLASH,
-    GEMINI_FLASH_LITE,
-    GEMINI_PRO,
-    GEMINI_3_FLASH,
-}
+FALLBACK_MODEL = {GEMINI_TEXT_MODEL: GEMINI_TEXT_FALLBACK}
+ANALYSIS_GEMINI_MODELS = set(GEMINI_RATE_LIMITS)
 
 # Search grounding 為 per-project 配額；使用多個獨立 project 時可近似線性放大
 GEMINI_SEARCH_GROUNDING_SHARED_RPD: int = 500 * max(1, len(GEMINI_API_KEYS_LIST))
@@ -165,7 +148,7 @@ if not FINMIND_TOKENS_LIST:
 
 if FINMIND_TOKENS_LIST:
     logger.warning(
-        "[Config] FinMind token pool loaded, count=%d, prefixes=%s",
+        "[Config] FinMind token pool loaded, count=%d",
         len(FINMIND_TOKENS_LIST),
         [f"{token[:8]}..." for token in FINMIND_TOKENS_LIST],
     )

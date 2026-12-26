@@ -1,3 +1,4 @@
+import { ClassicOnly } from '../components/Workspace'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ScanLine, ArrowUpDown, Search, Sparkles, Target, TrendingUp } from 'lucide-react'
@@ -54,28 +55,32 @@ export default function Scanner() {
   const [sortDir, setSortDir]     = useState<SortDir>('desc')
   const [usingDemoData, setUsingDemoData] = useState(false)
 
-  const load = () => {
+  const [refresh, setRefresh] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
     setLoading(true)
     setUsingDemoData(false)
-    getScannerResults(market || undefined, 60)
-      .then(r => setItems(r.items))
-      .catch((err) => {
-        console.error(err)
+    getScannerResults(market || undefined, 60, signal)
+      .then(r => { if (!signal.aborted) setItems(r.items) })
+      .catch(() => {
+        if (signal.aborted) return
+        setItems([])
         setUsingDemoData(true)
       })
-      .finally(() => setLoading(false))
-  }
-
-  useEffect(() => { load() }, [market])
+      .finally(() => { if (!signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [market, refresh])
 
   const toggleSort = (f: SortField) => {
     if (sortField === f) setSortDir(d => d === 'asc' ? 'desc' : 'asc')
     else { setSortField(f); setSortDir('desc') }
   }
 
-  const sourceItems = (usingDemoData || items.length === 0) ? DEMO_SCANNER : items
+  const sourceItems = loading ? [] : usingDemoData ? DEMO_SCANNER : items
 
   const filtered = sourceItems
+    .filter(item => !market || item.market === market)
     .filter(item => !search || item.symbol.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => {
       const confidenceDiff = (a.confidence_score ?? 0) - (b.confidence_score ?? 0)
@@ -118,7 +123,7 @@ export default function Scanner() {
     <div className="max-w-7xl mx-auto px-4 sm:px-5 py-6 space-y-5">
 
       {/* Header */}
-      <section className="scanner-hero-panel">
+      <ClassicOnly><section className="scanner-hero-panel">
         <div className="scanner-hero-panel__copy">
           <div className="hero-badge-row mb-3">
             <span className="hero-badge hero-badge--accent">免費 Beta 核心入口</span>
@@ -142,7 +147,7 @@ export default function Scanner() {
               <TrendingUp size={14} />
               直接看 Top 1
             </button>
-            <button className="btn-secondary" onClick={load}>重新整理清單</button>
+            <button className="btn-secondary" onClick={() => setRefresh(n => n + 1)}>重新整理清單</button>
           </div>
         </div>
         <div className="scanner-hero-panel__media">
@@ -162,10 +167,10 @@ export default function Scanner() {
             </div>
           </div>
         </div>
-      </section>
+      </section></ClassicOnly>
 
       <section className="scanner-highlight-grid">
-        {highlighted.length > 0 ? highlighted.map((item, index) => (
+        {loading ? <LoadingSkeleton rows={3} /> : highlighted.length > 0 ? highlighted.map((item, index) => (
           <button
             key={item.id}
             className="scanner-highlight-card"
@@ -178,7 +183,7 @@ export default function Scanner() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="font-mono text-lg font-bold" style={{ color: 'var(--t1)' }}>{item.symbol}</div>
-                <div className="text-xs" style={{ color: 'var(--t4)' }}>{item.market} · 信心度 {item.confidence_score ?? '—'}</div>
+                <div className="text-xs" style={{ color: 'var(--t4)' }}>{item.market} · 信心度 {item.confidence_score == null ? '—' : Math.round(item.confidence_score <= 1 ? item.confidence_score * 100 : item.confidence_score) + '%'}</div>
               </div>
               <Target size={16} style={{ color: 'var(--gold)' }} />
             </div>
@@ -200,7 +205,7 @@ export default function Scanner() {
 
       {/* Filter Bar */}
       <div className="glass-card p-4 space-y-3">
-        <div className="flex flex-wrap gap-2">
+        <ClassicOnly><div className="flex flex-wrap gap-2">
           {[
             '產業：半導體 / 金融 / ETF',
             '市值：大型股優先',
@@ -209,7 +214,7 @@ export default function Scanner() {
           ].map((hint) => (
             <span key={hint} className="hero-badge">{hint}</span>
           ))}
-        </div>
+        </div></ClassicOnly>
         <div className="flex flex-col sm:flex-row gap-2.5">
           {/* Search */}
           <div className="relative flex-1">
@@ -250,7 +255,7 @@ export default function Scanner() {
 
           {/* Result count */}
           <span className="text-xs px-2 py-1 rounded" style={{ color: 'var(--t4)', background: 'rgba(148,163,184,0.06)' }}>
-            共 {filtered.length} 筆 {items.length === 0 ? '（目前顯示示範內容）' : ''}
+            共 {filtered.length} 筆 {usingDemoData ? '（目前顯示示範內容）' : ''}
           </span>
         </div>
       </div>

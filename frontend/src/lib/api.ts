@@ -89,9 +89,9 @@ export const rateReport = (reportId: string, rating: number, token: string, comm
 
 // ─── Scanner ─────────────────────────────────────────────────────────────────
 
-export const getScannerResults = (market?: string, limit = 20) =>
+export const getScannerResults = (market?: string, limit = 20, signal?: AbortSignal) =>
   request<{ items: ReportSummary[]; total: number }>(
-    `/api/scanner?limit=${limit}${market ? `&market=${market}` : ''}`
+    `/api/scanner?limit=${limit}${market ? `&market=${market}` : ''}`, { signal }
   )
 
 export const getTopBullish = (market?: string, limit = 10) =>
@@ -145,47 +145,51 @@ export const submitBetaFeedback = (body: BetaFeedbackInput, token?: string) =>
 
 // ─── SSE Streaming Analysis ─────────────────────────────────────────────────
 
-export function streamAnalysis(
+export async function streamAnalysis(
   symbol: string,
   market: string,
+  signal: AbortSignal,
   onChunk: (chunk: string) => void,
-  onDone: (data: AnalysisResponse) => void,
-  onError: (err: string) => void,
-  onStatus?: (stage: string, message: string) => void,
+  onStatus: (stage: string) => void,
   token?: string,
-): () => void {
-  const params = new URLSearchParams({
-    market,
-    ...(token ? { token } : {}),
-  })
-  const url = `${BASE_URL}/api/analysis/stream/${encodeURIComponent(symbol)}?${params.toString()}`
-  const evtSource = new EventSource(url)
+): Promise<AnalysisResponse> {
+  const params = new URLSearchParams({ market })
+  const url = `${BASE_URL}/api/analysis/stream/${encodeURIComponent(symbol)}?${params}`
+  const headers = new Headers({ Accept: 'text/event-stream' })
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const response = await fetch(url, { signal, headers, cache: 'no-store' })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(typeof body?.detail === 'string' ? body.detail : `分析請求失敗（${response.status}）`)
+  }
+  if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
+    throw new Error('分析服務回應格式錯誤')
+  }
 
-  evtSource.onmessage = (event) => {
-    try {
-      const data = JSON.parse(event.data)
-      if (data.type === 'chunk') {
-        onChunk(data.content)
-      } else if (data.type === 'status') {
-        onStatus?.(data.stage, data.message)
-      } else if (data.type === 'done') {
-        onDone(data)
-        evtSource.close()
-      } else if (data.type === 'error') {
-        onError(data.message || 'Analysis failed')
-        evtSource.close()
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let pending = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) throw new Error('分析串流提前結束，請稍後重試')
+      pending += value
+      const frames = pending.split(/\r?\n\r?\n/)
+      pending = frames.pop()!
+      for (const frame of frames) {
+        signal.throwIfAborted()
+        const text = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
+          .map(line => line.slice(5).trimStart()).join('\n')
+        if (!text) continue
+        const data = JSON.parse(text)
+        if (data.type === 'error') throw new Error(data.message || '分析失敗')
+        if (data.type === 'chunk') onChunk(data.content)
+        if (data.type === 'status') onStatus(data.stage)
+        if (data.type === 'done') return { ...data, status: 'completed' }
       }
-    } catch {
-      onChunk(event.data)
     }
+  } finally {
+    await reader.cancel().catch(() => undefined)
   }
-
-  evtSource.onerror = () => {
-    onError('連線中斷，請重試')
-    evtSource.close()
-  }
-
-  return () => evtSource.close()
 }
 
 // ─── Types ───────────────────────────────────────────────────────────────────

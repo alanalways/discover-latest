@@ -25,3 +25,10 @@ frontend/.vite/
 
 .DS_Store
 Thumbs.db
+
+**/.env
+**/.env.*
+**/.npmrc
+**/.venv/
+tests/
+.github/

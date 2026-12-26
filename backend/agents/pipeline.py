@@ -24,6 +24,8 @@ Fast Path 回傳報告給使用者後，Background Path 異步處理：
 import time
 import logging
 import asyncio
+from contextlib import closing
+from starlette.concurrency import iterate_in_threadpool
 from typing import AsyncGenerator, Optional
 from uuid import uuid4
 
@@ -440,7 +442,7 @@ async def fast_analysis(
     stage4b_start = time.time()
     report_chunks = []
 
-    for chunk in _chief.stream_report(
+    with closing(_chief.stream_report(
         dept_results=dept_results,
         arbitration=arbitration,
         symbol=symbol,
@@ -449,9 +451,10 @@ async def fast_analysis(
         industry=industry,
         current_price=float(current_price or 0.0),
         report_id=report_id,
-    ):
-        report_chunks.append(chunk)
-        yield {"type": "chunk", "content": chunk}
+    )) as report:
+        async for chunk in iterate_in_threadpool(report):
+            report_chunks.append(chunk)
+            yield {"type": "chunk", "content": chunk}
 
     stage4b_ms  = int((time.time() - stage4b_start) * 1000)
     total_ms    = int((time.time() - pipeline_start) * 1000)

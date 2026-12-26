@@ -668,9 +668,9 @@ class CEOAgent:
         gemini_calls += 1
 
         # ── 6. 記錄預算使用 ──────────────────────────────
-        # 簡化：以主力模型 gemini-2.5-flash 記錄大部分使用量
+        from backend.config import GEMINI_GROUNDING_MODEL
         if use_grounding and gemini_calls >= 1:
-            self._budget_guard.record_usage("gemini-2.5-flash", calls=1)
+            self._budget_guard.record_usage(GEMINI_GROUNDING_MODEL, calls=1)
         # 仲裁 + 首席分析師使用較強模型
         arb_model = arb_result.get("model_used")
         if arb_model and arb_model not in {"none", "rule_engine", "unknown"}:

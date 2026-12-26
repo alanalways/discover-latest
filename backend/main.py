@@ -30,7 +30,9 @@ except ImportError:
 
 warnings.filterwarnings("ignore")   # 覆蓋所有 library 設定的 filter
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
+from backend.data.storage.supabase_client import QuotaUnavailable, quota_db_ready
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, Response
@@ -127,11 +129,22 @@ app.include_router(beta.router,      prefix="/api")
 # 健康檢查
 # ─────────────────────────────────────────────────────────
 
+@app.exception_handler(QuotaUnavailable)
+async def quota_error(request, exc):
+    return JSONResponse(status_code=503, content={"detail": "暫時無法確認 AI 額度，請稍後再試"})
+
+
+@app.get("/ready", tags=["system"])
+def readiness():
+    if not quota_db_ready():
+        raise HTTPException(503, "資料庫無法使用")
+    return {"status": "ready"}
+
+
 @app.get("/health", tags=["system"])
-async def health_check():
-    """系統健康檢查（無需認證）。"""
-    from backend.data.storage.supabase_client import get_client
-    db_ok = get_client() is not None
+def health_check():
+    """存活檢查保留 HTTP 200，依賴異常時標記 degraded。"""
+    db_ok = quota_db_ready()
 
     # FinMind token 狀態
     try:
@@ -141,7 +154,7 @@ async def health_check():
         fm = {"token_count": 0, "total_remaining": 0}
 
     return {
-        "status":  "ok",
+        "status":  "ok" if db_ok else "degraded",
         "version": "2.0.0",
         "db":      "connected" if db_ok else "unavailable",
         "finmind": fm,
@@ -154,26 +167,36 @@ async def health_check():
 
 _FRONTEND_DIST = Path(__file__).parent.parent / "frontend" / "dist"
 
-if _FRONTEND_DIST.exists():
-    # 掛載靜態資源（JS/CSS/圖片）
-    app.mount(
-        "/assets",
-        FrontendAssetFiles(directory=str(_FRONTEND_DIST / "assets")),
-        name="assets",
-    )
+def mount_frontend(application: FastAPI, dist: Path):
+    root = dist.resolve()
 
-    @app.get("/{full_path:path}", include_in_schema=False)
-    async def serve_spa(full_path: str):
-        """SPA catch-all：靜態資源直接提供，其餘回傳 index.html。"""
-        # 先嘗試直接提供靜態資源（logo.svg、favicon.ico 等）
-        static_file = _FRONTEND_DIST / full_path
-        if static_file.exists() and static_file.is_file():
-            headers = INDEX_HEADERS if static_file.name == "index.html" else {"Cache-Control": "public, max-age=3600"}
-            return FileResponse(str(static_file), headers=headers)
-        # 否則回傳 SPA index.html（React Router 接管）
-        index = _FRONTEND_DIST / "index.html"
-        if index.exists():
-            return FileResponse(str(index), headers=INDEX_HEADERS)
-        return {"detail": "Frontend not built yet"}
+    def checked_path(name: str) -> Path:
+        if "\x00" in name or "\\" in name or ".." in Path(name).parts or Path(name).is_absolute():
+            raise HTTPException(404)
+        try:
+            path = (root / name).resolve()
+            if path.is_relative_to(root):
+                return path
+        except (OSError, RuntimeError, ValueError):
+            pass
+        raise HTTPException(404)
+
+    application.mount("/assets", FrontendAssetFiles(directory=str(checked_path("assets"))), name="assets")
+
+    @application.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path.split("/", 1)[0] == "api":
+            raise HTTPException(404)
+        path = checked_path(full_path)
+        if not path.is_file():
+            path = checked_path("index.html")
+        if not path.is_file():
+            raise HTTPException(404)
+        headers = INDEX_HEADERS if path.name == "index.html" else {"Cache-Control": "public, max-age=3600"}
+        return FileResponse(str(path), headers=headers)
+
+
+if _FRONTEND_DIST.is_dir():
+    mount_frontend(app, _FRONTEND_DIST)
 else:
     logger.warning("[Main] frontend/dist 不存在，跳過靜態檔案掛載")

@@ -9,7 +9,7 @@ backend/api/routes/scanner.py
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 
 from backend.api.routes.auth import UserInfo, require_admin
 from backend.data.storage.supabase_client import get_client
@@ -25,17 +25,17 @@ _ALL_RATINGS     = {"buy", "strong_buy", "hold", "sell", "strong_sell",
 
 
 @router.get("")
-async def get_scanner_results(
+def get_scanner_results(
     market: Optional[str] = Query(default=None, description="TW / TWO / US"),
     rating: Optional[str] = Query(default=None, description="buy / sell / hold …"),
-    limit:  int           = Query(default=20, le=100),
+    limit:  int           = Query(default=20, ge=1, le=100),
 ):
     """
     從 reports 表取最新評級清單（去重，每檔只取最新一筆）。
     """
     client = get_client()
     if not client:
-        return {"error": "Database unavailable", "items": []}
+        raise HTTPException(503, "掃描資料暫時無法使用")
 
     try:
         query = (
@@ -71,20 +71,20 @@ async def get_scanner_results(
 
     except Exception as e:
         logger.error(f"[Scanner] 查詢失敗: {e}")
-        return {"error": str(e), "items": []}
+        raise HTTPException(503, "掃描資料暫時無法使用")
 
 
 @router.get("/top-bullish")
-async def get_top_bullish(
+def get_top_bullish(
     market: Optional[str] = Query(default=None),
-    limit:  int           = Query(default=10, le=50),
+    limit:  int           = Query(default=10, ge=1, le=50),
 ):
     """
     取最高信心度的偏多股票（rating 為 buy/strong_buy/bullish）。
     """
     client = get_client()
     if not client:
-        return {"items": []}
+        raise HTTPException(503, "掃描資料暫時無法使用")
 
     try:
         result = (
@@ -118,7 +118,7 @@ async def get_top_bullish(
 
     except Exception as e:
         logger.error(f"[Scanner] top-bullish 查詢失敗: {e}")
-        return {"items": []}
+        raise HTTPException(503, "掃描資料暫時無法使用")
 
 
 @router.get("/score")
