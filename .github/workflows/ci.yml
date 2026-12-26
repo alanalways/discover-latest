@@ -59,7 +59,7 @@ jobs:
           bash scripts/browser-test.sh
       - name: Validate deployment file list
         run: python scripts/deploy_space.py
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results
