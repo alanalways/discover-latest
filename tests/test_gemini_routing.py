@@ -25,7 +25,7 @@ def test_free_text_and_stream(models):
     assert list(client.call_gemini_streaming("chief_analyst", "test")) == ["ok"]
     for call in (models.generate_content, models.generate_content_stream):
         args = call.call_args.kwargs
-        assert args["model"] == "gemini-4-hydrogen"
+        assert args["model"] == "gemini-helium"
         assert args["config"].tools is None
         assert args["config"].temperature is None
 
@@ -47,7 +47,7 @@ def test_grounding_limit_is_independent_of_text_quota(models):
     result = client.call_gemini("batch_grounding", "test", use_grounding=True)
     assert result["status"] == "rate_limited"
     assert client._resolve_model("batch_grounding", True) is None
-    assert client._resolve_model("chief_analyst", False) == "gemini-4-hydrogen"
-    client._mark_key_exhausted(0, "gemini-4-hydrogen")
+    assert client._resolve_model("chief_analyst", False) == "gemini-helium"
+    client._mark_key_exhausted(0, "gemini-helium")
     assert client._resolve_model("chief_analyst", False) == "gemini-3.8-flash"
     assert client.get_key_usage_stats()["usage_counts"] == {"key-1": 1}

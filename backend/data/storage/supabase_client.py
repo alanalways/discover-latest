@@ -314,61 +314,15 @@ def get_user_subscription(user_id: str) -> dict:
 
 def get_user_tier(user_id: str) -> str:
     """取得使用者方案等級。"""
-    sub = get_user_subscription(user_id)
-    if sub and sub.get("tier"):
-        return str(sub["tier"]).strip().lower()
-    user = get_user_by_id(user_id)
-    if user and user.get("tier"):
-        return str(user["tier"]).strip().lower()
-    return "free"
+    return get_user_subscription(user_id).get("tier") or "free"
 
 
 def update_user_tier(user_id: str, tier: str, expires_at: Optional[str] = None) -> bool:
-    """更新使用者方案等級。"""
-    data = {"tier": tier}
-    if expires_at:
-        data["expires_at"] = expires_at
-
-    # 更新 user_subscriptions
-    try:
-        rest_request(
-            "POST", "user_subscriptions",
-            params={"on_conflict": "user_id"},
-            json={"user_id": user_id, **data},
-            use_service_key=True,
-        )
-    except Exception:
-        pass
-
-    ok = True
-
-    # 更新 public.users
-    try:
-        rest_request(
-            "PATCH", "users",
-            params={"id": f"eq.{user_id}"},
-            json=data,
-            use_service_key=True,
-        )
-    except Exception:
-        ok = False
-
-    # 同步 auth metadata，避免顯示 tier 與實際限流 tier 脫節
-    try:
-        auth_user = auth_admin_get_user_by_id(user_id) or {}
-        metadata = auth_user.get("user_metadata")
-        if not isinstance(metadata, dict):
-            metadata = {}
-        metadata = {**metadata, "tier": tier}
-        auth_admin_request(
-            "PUT",
-            f"admin/users/{user_id}",
-            json={"user_metadata": metadata},
-        )
-    except Exception:
-        ok = False
-
-    return ok
+    return rest_request(
+        "POST", "rpc/set_subscription",
+        json={"p_user_id": user_id, "p_tier": tier, "p_expires_at": expires_at},
+        use_service_key=True,
+    ) is True
 
 
 def ensure_public_user_record(user_id: str) -> bool:
@@ -502,43 +456,14 @@ def load_user_portfolio(user_id: str) -> list[dict]:
 
 
 def save_user_portfolio(user_id: str, holdings: list[dict]) -> bool:
-    """覆寫使用者持股。"""
-    if not SUPABASE_URL:
+    """由資料庫交易完成整批替換，空陣列也必須確認成功。"""
+    if not user_id or not isinstance(holdings, list):
         return False
-    try:
-        headers = _get_headers(use_service_key=True)
-        with httpx.Client(timeout=30.0) as client:
-            # 刪除舊的
-            client.request(
-                "DELETE",
-                f"{_rest_url()}/portfolios",
-                headers=headers,
-                params={"user_id": f"eq.{user_id}"},
-            )
-            if not holdings:
-                return True
-            rows = []
-            for h in holdings:
-                symbol = (h.get("symbol") or "").strip().upper()
-                if not symbol:
-                    continue
-                rows.append({
-                    "user_id": user_id,
-                    "symbol": symbol,
-                    "shares": int(h.get("shares", 0)),
-                    "avg_price": float(h.get("avg_cost", 0)),
-                })
-            if not rows:
-                return True
-            resp = client.post(
-                f"{_rest_url()}/portfolios",
-                headers=headers,
-                json=rows,
-            )
-            return resp.is_success
-    except Exception as e:
-        logger.error(f"[Supabase] save portfolio: {e}")
-        return False
+    return rest_request(
+        "POST", "rpc/replace_portfolio",
+        json={"p_user_id": user_id, "p_holdings": holdings},
+        use_service_key=True,
+    ) is True
 
 
 # ─────────────────────────────────────────────────────────

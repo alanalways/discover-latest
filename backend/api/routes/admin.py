@@ -126,7 +126,7 @@ async def get_user(user_id: str, admin: UserInfo = Depends(require_admin)):
 
 
 @router.patch("/users/{user_id}/tier")
-async def update_tier(
+def update_tier(
     user_id: str,
     body: TierUpdate,
     admin: UserInfo = Depends(require_admin),
@@ -136,6 +136,8 @@ async def update_tier(
     ok = update_user_tier(user_id, body.tier, body.expires_at)
     if not ok:
         raise HTTPException(status_code=500, detail="更新失敗")
+    from backend.core.user_rate_limiter import invalidate_tier
+    invalidate_tier(user_id)
     return {"status": "ok", "tier": body.tier}
 
 
@@ -155,53 +157,42 @@ async def list_upgrades(admin: UserInfo = Depends(require_admin)):
 
 
 @router.post("/upgrades/{upgrade_id}")
-async def review_upgrade(
+def review_upgrade(
     upgrade_id: str,
     body: UpgradeReview,
     admin: UserInfo = Depends(require_admin),
 ):
     """審核升級申請。"""
-    from backend.data.storage.supabase_client import rest_request, update_user_tier
+    from backend.data.storage.supabase_client import rest_request
     from backend.core.email_service import email_service
+    from backend.core.user_rate_limiter import invalidate_tier
 
-    # 取得申請資料
+    expected = {"approve": "approved", "reject": "rejected"}.get(body.action)
+    if not expected:
+        raise HTTPException(status_code=400, detail="action must be approve or reject")
     result = rest_request(
-        "GET", "pending_upgrades",
-        params={"id": f"eq.{upgrade_id}", "select": "*"},
+        "POST", "rpc/review_upgrade",
+        json={"p_id": upgrade_id, "p_action": body.action},
         use_service_key=True,
     )
-    if not result or not isinstance(result, list) or not result:
-        raise HTTPException(status_code=404, detail="Upgrade request not found")
+    status = result.get("status") if isinstance(result, dict) else None
+    if status == "missing":
+        raise HTTPException(status_code=404, detail="找不到升級申請")
+    if status == "conflict":
+        raise HTTPException(status_code=409, detail="此申請已審核")
+    if status != expected or not result.get("plan") or not result.get("user_id"):
+        raise HTTPException(status_code=503, detail="無法確認審核結果")
 
-    req = result[0]
-    user_id = req.get("user_id")
-    plan = req.get("plan")
-    user_email = req.get("user_email", "")
-    user_name = req.get("user_name", "")
-
-    if body.action == "approve":
-        update_user_tier(user_id, plan)
-        rest_request(
-            "PATCH", "pending_upgrades",
-            params={"id": f"eq.{upgrade_id}"},
-            json={"status": "approved"},
-            use_service_key=True,
-        )
-        email_service.notify_user_upgrade_approved(user_email, user_name, plan)
-        return {"status": "approved"}
-
-    elif body.action == "reject":
-        rest_request(
-            "PATCH", "pending_upgrades",
-            params={"id": f"eq.{upgrade_id}"},
-            json={"status": "rejected"},
-            use_service_key=True,
-        )
-        email_service.notify_user_upgrade_rejected(user_email, user_name, plan)
-        return {"status": "rejected"}
-
+    if status == "approved":
+        invalidate_tier(result["user_id"])
+        notify = email_service.notify_user_upgrade_approved
     else:
-        raise HTTPException(status_code=400, detail="action must be approve or reject")
+        notify = email_service.notify_user_upgrade_rejected
+    try:
+        notify(result.get("user_email") or "", result.get("user_name") or "", result["plan"])
+    except Exception:
+        logger.warning("升級審核已提交，通知失敗 %s", upgrade_id)
+    return {"status": status}
 
 
 @router.get("/system")

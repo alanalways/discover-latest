@@ -20,7 +20,7 @@ app_port: 7860
 |------|--------|------|------|
 | 搜尋新聞、宏觀與情緒資料 | Google Gemini | gemini-2.5-flash-lite | 需要有 Gemini 2.5 使用紀錄的專案 |
 | 技術、基本面、籌碼、事件、宏觀與情緒分析 | NVIDIA NIM | kimi-k2.5 | 依專案配額 |
-| 矛盾仲裁、首席分析師串流報告與 Gemini 掃描評分 | Google Gemini | gemini-4-hydrogen | 本機限額用盡時改用 gemini-3.8-flash |
+| 矛盾仲裁、首席分析師串流報告與 Gemini 掃描評分 | Google Gemini | gemini-helium | 本機限額用盡時改用 gemini-3.8-flash |
 
 在伺服器設定 `GEMINI_API_KEY` 或 `GEMINI_API_KEYS`。請勿使用前端的 VITE 變數儲存金鑰。
 每次完整分析規劃兩次文字生成，搜尋快取未命中時另加一次搜尋。免費層的文字生成與 Google 搜尋權限不同。

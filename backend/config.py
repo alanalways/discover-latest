@@ -51,7 +51,7 @@ else:
 
 # Free-tier text generation and Search have different eligibility.
 # https://ai.google.dev/gemini-api/docs/pricing
-GEMINI_TEXT_MODEL = "gemini-4-hydrogen"
+GEMINI_TEXT_MODEL = "gemini-helium"
 GEMINI_TEXT_FALLBACK = "gemini-3.8-flash"
 GEMINI_GROUNDING_MODEL = "gemini-2.5-flash-lite"
 GEMINI_GROUNDING_ENABLED_MODELS = {GEMINI_GROUNDING_MODEL}

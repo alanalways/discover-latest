@@ -47,7 +47,7 @@ python scripts/deploy_space.py
 
 PR、推送到 main 或手動執行都會跑驗證和容器測試。可在 Actions 下載 test-results。要發布時先完成以下設定。
 
-1. 備份資料庫，檢查已套用的版本，在 Supabase 依序套用 backend/migrations 內尚未執行的 001 至 005。確認 service_role 可執行 consume_analysis_quota，一般使用者不能直接執行。工作流程不會修改資料庫。
+1. 備份資料庫，檢查已套用的版本，在 Supabase 依序套用 backend/migrations 內尚未執行的 001 至 006。確認 service_role 可執行 consume_analysis_quota、replace_portfolio、review_upgrade、set_subscription 與 expire_subscription，一般使用者不能直接執行。工作流程不會修改資料庫。
 2. 先建立 Docker Space，設定後端需要的供應商、身分驗證和資料庫 secrets。在 GitHub 的 production Environment 設定只允許寫入目標 Space 的 HF_TOKEN secret，以及值為 owner/name 的 HF_SPACE_ID variable。建議限制 main 分支並啟用審核。
 3. 到 Actions → CI and Spaces deployment → Run workflow，選 main 並勾選 deploy。兩個驗證工作都通過後才會發布。部署腳本預設只檢查清單。發布時只新增或覆寫清單內的檔案，既有遠端多餘檔案需另行核對。
 4. 核對日誌中的新舊 Space revision。工作流程等候新版本 RUNNING，仍需確認 /health 內容、登入與資料讀寫。若失敗，先檢查 Space 建置和執行日誌，再於 main 還原有問題的變更，重新驗證並手動發布。資料庫復原需另外評估相容性與備份。

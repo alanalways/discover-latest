@@ -139,31 +139,9 @@ def _verify_session(access_token: str) -> Optional[dict]:
     return None
 
 
-def _resolve_effective_tier(user_id: str, fallback_tier: str = "free") -> str:
-    """以資料庫 subscription 為主，回退到 public.users 與 token metadata。"""
-    user_id = str(user_id or "").strip()
-    if not user_id:
-        return fallback_tier
-
-    try:
-        from backend.data.storage.supabase_client import (
-            get_user_subscription,
-            get_user_by_id,
-        )
-
-        sub = get_user_subscription(user_id) or {}
-        tier = str(sub.get("tier") or "").strip().lower()
-        if tier:
-            return tier
-
-        user = get_user_by_id(user_id) or {}
-        tier = str(user.get("tier") or "").strip().lower()
-        if tier:
-            return tier
-    except Exception as e:
-        logger.debug("[Auth] resolve tier fallback: %s", e)
-
-    return fallback_tier
+def _resolve_effective_tier(user_id: str) -> str:
+    from backend.core.user_rate_limiter import get_user_rate_limiter
+    return get_user_rate_limiter().check_and_downgrade(user_id) if user_id else "free"
 
 
 def _user_dict_to_info(user: dict, access_token: str = "") -> UserInfo:
@@ -174,8 +152,7 @@ def _user_dict_to_info(user: dict, access_token: str = "") -> UserInfo:
     email = user.get("email") or ""
     name = metadata.get("full_name") or metadata.get("name") or ""
     avatar = metadata.get("avatar_url") or metadata.get("picture") or ""
-    fallback_tier = str(app_metadata.get("tier") or "free").strip().lower() or "free"
-    tier = _resolve_effective_tier(user.get("id", ""), fallback_tier)
+    tier = _resolve_effective_tier(user.get("id", ""))
     is_admin = _is_admin_user(user)
     role = "admin" if is_admin else app_metadata.get("role", "user")
 

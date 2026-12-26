@@ -13,10 +13,10 @@ backend/api/routes/user.py
 """
 
 import logging
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend.api.routes.auth import require_user, UserInfo
 from backend.config import BETA_OPEN_ACCESS, BETA_LABEL, BETA_MESSAGE
@@ -29,13 +29,22 @@ router = APIRouter(prefix="/user", tags=["user"])
 # ─── Models ───────────────────────────────────────────────
 
 class PortfolioItem(BaseModel):
-    symbol: str
-    shares: int = 0
-    avg_cost: float = 0.0
+    symbol: Annotated[str, StringConstraints(
+        strip_whitespace=True, to_upper=True, max_length=20, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.-]*$",
+    )]
+    shares: int = Field(strict=True, gt=0, le=2147483647)
+    avg_cost: float = Field(strict=True, ge=0, allow_inf_nan=False)
 
 
 class PortfolioUpdate(BaseModel):
     holdings: list[PortfolioItem]
+
+    @field_validator("holdings")
+    @classmethod
+    def unique_symbols(cls, items):
+        if len({item.symbol for item in items}) != len(items):
+            raise ValueError("持股代號重複")
+        return items
 
 
 class AlertCreate(BaseModel):
@@ -68,7 +77,7 @@ async def get_portfolio(user: UserInfo = Depends(require_user)):
 
 
 @router.put("/portfolio")
-async def update_portfolio(
+def update_portfolio(
     body: PortfolioUpdate,
     user: UserInfo = Depends(require_user),
 ):
@@ -77,7 +86,7 @@ async def update_portfolio(
     items = [h.model_dump() for h in body.holdings]
     ok = save_user_portfolio(user.user_id, items)
     if not ok:
-        raise HTTPException(status_code=500, detail="儲存失敗")
+        raise HTTPException(status_code=503, detail="儲存失敗")
     return {"status": "ok", "count": len(items)}
 
 
@@ -117,7 +126,7 @@ async def delete_alert(
 
 
 @router.post("/upgrade")
-async def request_upgrade(
+def request_upgrade(
     body: UpgradeRequest,
     user: UserInfo = Depends(require_user),
 ):
@@ -146,13 +155,16 @@ async def request_upgrade(
             "message": "您已有一筆待審的升級申請",
         }
 
-    create_pending_upgrade(
+    created = create_pending_upgrade(
         user_id=user.user_id,
         user_email=user.email or "",
         user_name=user.name or user.email or "",
         plan=plan,
         billing_cycle=billing_cycle,
     )
+
+    if not created:
+        raise HTTPException(status_code=503, detail="無法確認升級申請已儲存")
 
     # 發送通知
     email_service.notify_admin_new_upgrade(

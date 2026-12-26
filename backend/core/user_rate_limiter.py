@@ -21,9 +21,7 @@ from backend.config import (
 )
 from backend.data.storage.supabase_client import (
     get_user_subscription,
-    get_user_by_id,
-    auth_admin_get_user_by_id,
-    update_user_tier,
+    rest_request,
     get_ai_usage_today,
     consume_analysis_quota,
 )
@@ -35,6 +33,11 @@ _TIER_CACHE_TTL = 60  # seconds
 _TIER_CACHE_MAXSIZE = 5000
 _tier_cache: dict[str, dict] = {}
 _tier_cache_lock = threading.Lock()
+
+def invalidate_tier(user_id: str) -> None:
+    with _tier_cache_lock:
+        _tier_cache.pop(user_id, None)
+
 
 class UserRateLimiter:
     """使用者方案等級 Rate Limiter。"""
@@ -111,40 +114,13 @@ class UserRateLimiter:
             if expires_at and tier != "free":
                 expiry = self._parse_expires_at(expires_at)
                 if expiry and expiry < datetime.now(expiry.tzinfo):
-                    update_user_tier(user_id, "free", None)
-                    self._set_cached_tier(user_id, "free")
+                    rest_request("POST", "rpc/expire_subscription", json={"p_user_id": user_id},
+                                 use_service_key=True)
                     return "free"
             self._set_cached_tier(user_id, tier)
             return tier
 
-        # Fallback: 查 public.users
-        user = get_user_by_id(user_id) or {}
-        user_tier = (user.get("tier") or "").strip().lower()
-        if user_tier in TIER_LIMITS:
-            tier = user_tier
-        if not expires_at:
-            expires_at = user.get("expires_at")
-
-        # Fallback: 查 auth.users metadata
-        if tier not in TIER_LIMITS:
-            auth_user = auth_admin_get_user_by_id(user_id) or {}
-            metadata = auth_user.get("app_metadata") if isinstance(auth_user.get("app_metadata"), dict) else {}
-            metadata_tier = (metadata.get("tier") or "").strip().lower()
-            if metadata_tier in TIER_LIMITS:
-                tier = metadata_tier
-
-        if tier not in TIER_LIMITS:
-            tier = "free"
-
-        if expires_at and tier != "free":
-            expiry = self._parse_expires_at(expires_at)
-            if expiry and expiry < datetime.now(expiry.tzinfo):
-                update_user_tier(user_id, "free", None)
-                self._set_cached_tier(user_id, "free")
-                return "free"
-
-        self._set_cached_tier(user_id, tier)
-        return tier
+        return "free"
 
     # ─── 限額檢查 ─────────────────────────────────────────
 
