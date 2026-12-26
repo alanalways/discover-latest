@@ -40,5 +40,7 @@ app_port: 7860
 
 ## 開發與維運
 
+- [新對話交接與後續開發計畫](docs/HANDOFF.md)
+
 - [金鑰設定、測試與發布](docs/DELIVERY.md)
 - [第四階段 Code Review](docs/CODE_REVIEW_PHASE4.md)
