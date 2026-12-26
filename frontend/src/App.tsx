@@ -20,6 +20,7 @@ import {
 import { ClassicMode, Workspace } from './components/Workspace'
 import MarketHome from './pages/MarketHome'
 
+const LiveResearch = lazy(() => import('./pages/LiveResearch'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Analysis = lazy(() => import('./pages/Analysis'))
 const Scanner = lazy(() => import('./pages/Scanner'))
@@ -432,6 +433,8 @@ export default function App() {
     localStorage.setItem('dl_theme', classic ? 'desk' : 'classic')
     setClassic(!classic)
   }
+  const research = document.querySelector('meta[name="live-gemini"]')
+    ? <LiveResearch /> : <Analysis classic={classic} />
   return (
     <BrowserRouter>
       <OAuthCallbackHandler />
@@ -445,8 +448,8 @@ export default function App() {
           <Routes>
             <Route path="/" element={classic ? <Dashboard /> : <MarketHome />} />
             <Route path="/accuracy" element={<Accuracy />} />
-            <Route path="/analysis" element={<Analysis classic={classic} />} />
-            <Route path="/analysis/:symbol" element={<Analysis classic={classic} />} />
+            <Route path="/analysis" element={research} />
+            <Route path="/analysis/:symbol" element={research} />
             <Route path="/scanner" element={<Scanner />} />
             <Route path="/backtest" element={<Backtest />} />
             <Route path="/watchlist" element={<RequireAuth><Watchlist /></RequireAuth>} />

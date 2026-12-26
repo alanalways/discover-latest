@@ -2,7 +2,7 @@
 
 ## Gemini 金鑰
 
-只在執行後端的地方設定。修改後重啟後端。互動展示使用模擬資料，設定金鑰也不會切換成真實分析。
+只在執行後端的地方設定。修改後重啟後端。私人個股行情與 Gemini 測試請依 HANDOFF.md 啟用 PREVIEW_GEMINI。
 
 * Codex Cloud 使用「HTTP 機密資料」管理 GEMINI_API_KEY，目標環境變數同名，限制到 generativelanguage.googleapis.com。代理只會在符合的 HTTPS 請求中替換占位值。已有設定時先查綁定狀態，避免重複新增。詳見[交接文件](HANDOFF.md)。
 * Hugging Face 正式服務請到該 Space 的 Settings → Variables and secrets → New secret 新增 GEMINI_API_KEY。
@@ -35,7 +35,7 @@ bash scripts/container-test.sh discover-latest:ci
 python scripts/deploy_space.py
 ```
 
-受管理網路若需要自訂 CA，可在 docker build 加上 `--secret id=ca_bundle,src=/etc/ssl/certs/ca-certificates.crt`。確認該檔包含可信的 CA。瀏覽器測試使用本機展示服務。需要自行檢視時，在建置後執行 `python -m uvicorn tests.preview_analysis:app --port 3000 --lifespan off`。
+受管理網路若需要自訂 CA，可在 docker build 加上 `--secret id=ca_bundle,src=/etc/ssl/certs/ca-certificates.crt`。確認該檔包含可信的 CA。瀏覽器測試使用本機展示服務。需要自行檢視時，在建置後執行 `PREVIEW_GEMINI=1 python -m uvicorn backend.main:app --port 3000 --lifespan off`。
 
 ## 版本更新
 

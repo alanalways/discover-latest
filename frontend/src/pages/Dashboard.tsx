@@ -1,4 +1,3 @@
-import { DEMO_BULLISH, DEMO_LATEST } from '../lib/sampleReports'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -14,7 +13,7 @@ import {
   getAccuracyStats,
   getBetaOverview,
   getLatestReports,
-  getMarketOverview,
+  getMarketIndices,
   getProductConfig,
   getSystemStats,
   getTopBullish,
@@ -29,7 +28,6 @@ import {
   EmptyState,
   RatingBadge,
   SectionHeader,
-  SignalDot,
   Spinner,
   TargetPriceBadge,
 } from '../components/ui'
@@ -56,7 +54,7 @@ function QuoteChip({ quote }: { quote: MarketQuote }) {
   return (
     <div className="market-chip">
       <div>
-        <div className="market-chip__label">{quote.name || quote.symbol}</div>
+        <div className="market-chip__label">{quote.name || quote.symbol} · {quote.as_of}</div>
         <div className="market-chip__price">{formatCurrency(quote.price)}</div>
       </div>
       <ChangePct value={quote.change_pct} />
@@ -125,7 +123,7 @@ function ReportList({
 export default function Dashboard() {
   const navigate = useNavigate()
   const [stats, setStats] = useState<SystemStats | null>(null)
-  const [overview, setOverview] = useState<Awaited<ReturnType<typeof getMarketOverview>> | null>(null)
+  const [overview, setOverview] = useState<Awaited<ReturnType<typeof getMarketIndices>> | null>(null)
   const [accuracy, setAccuracy] = useState<Awaited<ReturnType<typeof getAccuracyStats>> | null>(null)
   const [product, setProduct] = useState<ProductConfig | null>(null)
   const [betaOverview, setBetaOverview] = useState<BetaOverview | null>(null)
@@ -133,18 +131,16 @@ export default function Dashboard() {
   const [latest, setLatest] = useState<ReportSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [usingDemoData, setUsingDemoData] = useState(false)
 
   const loggedIn = !!getToken()
 
   const load = async () => {
     setLoading(true)
     setError(null)
-    setUsingDemoData(false)
     try {
       const [statsRes, overviewRes, bullishRes, latestRes, accuracyRes, productRes, betaRes] = await Promise.allSettled([
         getSystemStats(),
-        getMarketOverview(),
+        getMarketIndices(),
         getTopBullish(undefined, 4),
         getLatestReports(undefined, 5),
         getAccuracyStats(),
@@ -162,8 +158,7 @@ export default function Dashboard() {
 
       const failed = [statsRes, overviewRes, bullishRes, latestRes].every((item) => item.status === 'rejected')
       if (failed) {
-        setUsingDemoData(true)
-        setError('目前無法取得即時資料，首頁先顯示示範內容；正式部署後會自動換成最新資料。')
+        setError('資料暫時無法取得，請稍後重試。')
       }
     } finally {
       setLoading(false)
@@ -172,8 +167,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     load().catch(() => {
-      setUsingDemoData(true)
-      setError('目前無法取得即時資料，首頁先顯示示範內容；正式部署後會自動換成最新資料。')
+      setError('資料暫時無法取得，請稍後重試。')
     })
   }, [])
 
@@ -203,10 +197,10 @@ export default function Dashboard() {
     navigate(`/analysis?symbol=${item.symbol}&market=${item.market}`)
   }
 
-  const displayedBullish = (usingDemoData || bullish.length === 0) ? DEMO_BULLISH : bullish
-  const displayedLatest = (usingDemoData || latest.length === 0) ? DEMO_LATEST : latest
-  const heroReportCount = (stats?.total_reports ?? 0) > 0 ? stats?.total_reports ?? 0 : Math.max(displayedBullish.length + displayedLatest.length, 300)
-  const heroSymbolCount = (stats?.total_symbols ?? 0) > 0 ? stats?.total_symbols ?? 0 : new Set([...displayedBullish, ...displayedLatest].map((item) => `${item.market}-${item.symbol}`)).size || 80
+  const displayedBullish = bullish
+  const displayedLatest = latest
+  const heroReportCount = stats?.total_reports ?? '—'
+  const heroSymbolCount = stats?.total_symbols ?? '—'
   const betaNotes = product?.beta_notes?.length ? product.beta_notes : [
     '現階段先把免費 Beta 做穩，先不要急著談收費。',
     '先讓一般使用者真的每天會打開，再來補更重的功能。',
@@ -339,12 +333,9 @@ export default function Dashboard() {
         <div className="dashboard-side-stack">
           <div className="glass-card p-5 space-y-4">
             <SectionHeader title="市場快照" action={<button className="link-button" onClick={() => load()}><RefreshCw size={12} />更新</button>} />
-            <div className="flex items-center gap-4 flex-wrap">
-              <SignalDot on={!!overview?.market_hours?.tw?.is_open} label={`台股 ${overview?.market_hours?.tw?.is_open ? '開盤' : '休市'}`} />
-              <SignalDot on={!!overview?.market_hours?.us?.is_open} label={`美股 ${overview?.market_hours?.us?.is_open ? '開盤' : '休市'}`} />
-            </div>
+            <small>Yahoo Finance · 日線，報價可能延遲</small>
             <div className="grid gap-3">
-              {[...(overview?.indices?.tw || []).slice(0, 2), ...(overview?.indices?.us || []).slice(0, 2)].map((quote) => (
+              {[...(overview?.tw || []).slice(0, 2), ...(overview?.us || []).slice(0, 2)].map((quote) => (
                 <QuoteChip key={`${quote.symbol}-${quote.name}`} quote={quote} />
               ))}
             </div>

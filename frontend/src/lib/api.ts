@@ -357,6 +357,8 @@ export interface AdminSystemStatus {
 // ─── Market Types ────────────────────────────────────────────────────────────
 
 export interface MarketQuote {
+  as_of?: string
+  closes?: number[]
   symbol:     string
   name?:      string
   price:      number

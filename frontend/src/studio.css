@@ -225,3 +225,5 @@ a.equity:hover svg { color:#cdbaff }
   .workspace .stat-card { padding-inline:12px }
   .workspace .stat-card .text-xl { font-size:17px }
 }
+
+@media (max-width: 540px) { .indices article small { display:block; margin:3px 0 0; white-space:nowrap } }

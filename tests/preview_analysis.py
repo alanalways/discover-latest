@@ -112,4 +112,16 @@ def history(symbol: str, market: str):
     ]}
 
 
+# Synthetic records belong only to the isolated browser test server.
+@app.get("/api/market/indices")
+def fixture_indices():
+    rows = [dict(symbol=s, price=p, change_pct=1) for s, _, _, p in samples[:4]]
+    return {"tw": rows[:1], "us": rows[1:]}
+
+
+@app.get("/api/scanner/top-bullish")
+def fixture_reports():
+    return {"items": scanner("TW")["items"][:2] + scanner("US")["items"][:2]}
+
+
 mount_frontend(app, dist)

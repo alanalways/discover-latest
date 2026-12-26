@@ -9,6 +9,7 @@ FastAPI 主程式（Sonnet 撰寫）
 - GET /health
 """
 
+import os
 import logging
 import warnings
 from contextlib import asynccontextmanager
@@ -114,6 +115,11 @@ app.add_middleware(
 
 from backend.api.routes import analysis, scanner, accuracy, watchlist, auth, user, admin, market, beta
 
+live_preview = os.getenv("PREVIEW_GEMINI") == "1"
+if live_preview:
+    from backend.api.routes import preview_gemini
+    app.include_router(preview_gemini.router)
+
 app.include_router(auth.router,      prefix="/api")
 app.include_router(analysis.router,  prefix="/api")
 app.include_router(scanner.router,   prefix="/api")
@@ -193,6 +199,9 @@ def mount_frontend(application: FastAPI, dist: Path):
         if not path.is_file():
             raise HTTPException(404)
         headers = INDEX_HEADERS if path.name == "index.html" else {"Cache-Control": "public, max-age=3600"}
+        if live_preview and path.name == "index.html":
+            html = path.read_text().replace("<head>", '<head><meta name="live-gemini" content="true">')
+            return Response(html, media_type="text/html", headers=headers)
         return FileResponse(str(path), headers=headers)
 
 

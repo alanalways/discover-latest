@@ -22,11 +22,17 @@ git merge-base --is-ancestor 18705f5992049cc2164e750d7e48c701363ed081 HEAD
 | 3 | 新版捲動互動、原版切換、頁面及圖表延遲載入、報告與工作區元件拆分、Gemini 路由 | frontend/src/App.tsx、components/、tests/check_analysis_browser.py、tests/test_gemini_routing.py |
 | 4 | CI、手動發布、依賴鎖定、Docker 非 root 執行、管理員權限和自選股寫入錯誤修正 | .github/workflows/ci.yml、scripts/、tests/test_release.py、tests/test_permissions_watchlist.py |
 
-保留導覽列的新版／原版切換與 localStorage 的 dl_theme。不要刪除舊版。示範站使用 tests.preview_analysis，沒有真實登入、行情或 Gemini。前端建置完成後可用以下指令在 Cloud 開啟展示，另確認 HTTP 預覽已允許 3000。
+保留導覽列的新版／原版切換與 localStorage 的 dl_theme。不要刪除舊版。
+
+### Cloud 個股行情與 Gemini 測試
+
+使用私人 HTTP 預覽 3000，建置前端後從專案根目錄啟動單一程序。勿將此測試模式部署到公開站。後端讀取 GEMINI_API_KEY，無需寫入前端。停用排程以免背景分析消耗額度。
 
 ```bash
-python -m uvicorn tests.preview_analysis:app --host 0.0.0.0 --port 3000 --lifespan off
+PREVIEW_GEMINI=1 .venv/bin/python -m uvicorn backend.main:app --host 0.0.0.0 --port 3000 --lifespan off --no-access-log
 ```
+
+開啟 /analysis/2330?market=TW，核對 Yahoo Finance 交易日和報價，再手動點選「用 Gemini 解讀」。報價可能延遲。每程序 24 小時最多 10 次生成請求，含 502、503、504 的一次重試，重啟後重算。此模式只替換分析頁，不提供 NVIDIA 多代理報告。Supabase 尚未連線時不會補入虛構紀錄。tests.preview_analysis 僅供自動化測試，切勿用於行情預覽。
 
 ## Gemini 已驗證
 

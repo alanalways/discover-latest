@@ -4,12 +4,6 @@ import { Link, useNavigate } from 'react-router-dom'
 import { MarketScene } from '../components/MarketScene'
 import type { MarketQuote, ReportSummary } from '../lib/api'
 
-const samples = [
-  { symbol: 'TAIEX', name: '台灣加權', price: 22871.9, change_pct: 1.24 },
-  { symbol: 'SPX', name: '標普 500', price: 5712.69, change_pct: .56 },
-  { symbol: 'IXIC', name: '那斯達克', price: 17948.32, change_pct: -.32 },
-  { symbol: 'SOX', name: '費城半導體', price: 5098.72, change_pct: 1.87 },
-]
 const names: Record<string,string> = { '2330':'台積電', '2454':'聯發科', '0050':'元大台灣50', NVDA:'NVIDIA', AAPL:'Apple' }
 const tools = [
   { to:'/scanner', icon:Radar, title:'市場掃描器', text:'從市場訊號篩選下一檔研究標的。' },
@@ -17,17 +11,14 @@ const tools = [
   { to:'/accuracy', icon:Target, title:'預測準確率', text:'對照過去的分析和後續市場表現。' },
 ]
 
-function Sparkline({ index }: { index: number }) {
-  const points = Array.from({length:46}, (_,i) => {
-    const y = 27 + Math.sin(i*.53+index)*5 + Math.sin(i*2.4+index*2)*3 + Math.sin(i*.23+index)*4 - i*.42
-    return `${i*3},${index === 2 ? 38-y : y}`
-  }).join(' ')
+function Sparkline({ values }: { values: number[] }) {
+  const low = Math.min(...values)
+  const span = Math.max(...values) - low
+  const points = values.map((v, i) =>
+    `${i * 130 / (values.length - 1)},${span ? 36 - (v - low) / span * 32 : 20}`
+  ).join(' ')
   return <svg viewBox="0 0 135 40" aria-hidden>
-    <defs><linearGradient id={'fill'+index} x2="0" y2="1">
-      <stop stopColor="currentColor" stopOpacity=".28"/><stop offset="1" stopColor="currentColor" stopOpacity="0"/>
-    </linearGradient></defs>
-    <polygon points={'0,40 '+points+' 135,40'} fill={`url(#fill${index})`}/>
-    <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/>
+    <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.7"/>
   </svg>
 }
 
@@ -35,16 +26,16 @@ interface Props {
   quotes: MarketQuote[]
   reports: ReportSummary[]
   loading: boolean
-  demo: boolean
+  pending: boolean
 }
 
-export default function MarketDesk({quotes, reports, loading, demo}: Props) {
+export default function MarketDesk({quotes, reports, loading, pending}: Props) {
   const navigate = useNavigate()
   const [market, setMarket] = useState('全部')
   const [query, setQuery] = useState('')
   const root = useRef<HTMLDivElement>(null)
   const rows = reports.filter(r => market === '全部' || (r.market === 'US' ? '美股' : '台股') === market)
-  const indices = quotes.length ? quotes : demo ? samples : []
+  const indices = quotes
 
   useEffect(() => {
     if (!('IntersectionObserver' in window)) return
@@ -60,7 +51,7 @@ export default function MarketDesk({quotes, reports, loading, demo}: Props) {
       observer.observe(node)
     })
     return () => observer.disconnect()
-  }, [loading, market, reports.length])
+  }, [loading, market, reports.length, quotes])
 
   return <div className="desk" ref={root}>
     <section className="desk-hero">
@@ -80,24 +71,25 @@ export default function MarketDesk({quotes, reports, loading, demo}: Props) {
         </form>
         <div className="picks">快速分析 {['2330','2454','NVDA','AAPL'].map(sym =>
           <Link key={sym} to={`/analysis/${sym}?market=${isNaN(+sym)?'US':'TW'}`}>{sym}</Link>)}</div>
+        {document.querySelector('meta[name="live-gemini"]') && <Link className="link-button mt-3" to="/analysis/2330?market=TW">用 Gemini 解讀個股行情 →</Link>}
       </div>
       <button className="scroll-hint" onClick={() => document.getElementById('markets')?.scrollIntoView()}>
         <ChevronDown size={16}/> 探索市場
       </button>
     </section>
     <section id="markets">
-      <div className="desk-title"><h2><Activity/>市場概況</h2>{demo && <small>示範資料 · 非即時行情</small>}</div>
+      <div className="desk-title"><h2><Activity/>市場概況</h2><small>Yahoo Finance · 日線，報價可能延遲</small></div>
       <div className="indices">
         {indices.map((q,i) => <article data-enter key={q.symbol} style={{ transitionDelay:i*65+'ms' }}>
-          <div>{q.name || q.symbol} <small>{q.symbol}</small></div>
+          <div>{q.name || q.symbol} <small>{q.as_of}</small></div>
           <strong>{q.price.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</strong>
           <div className={q.change_pct >= 0 ? 'gain' : 'loss'}>
             {q.change_pct >= 0 ? '▲ +' : '▼ '}{q.change_pct.toFixed(2)}%
-            {!quotes.length && <Sparkline index={i}/>}
+            {q.closes && q.closes.length > 1 && <Sparkline values={q.closes}/>}
           </div>
         </article>)}
       </div>
-      {!indices.length && <p>{loading ? '載入行情中…' : '暫無指數資料'}</p>}
+      {!indices.length && <p>{pending ? '載入行情中…' : '暫無指數資料'}</p>}
     </section>
     <section data-enter className="desk-panel">
       <div className="desk-title">

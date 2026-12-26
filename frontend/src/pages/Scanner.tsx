@@ -12,39 +12,6 @@ import { BetaFeedbackCard } from '../components/BetaFeedbackCard'
 type SortField = 'confidence' | 'date' | 'symbol'
 type SortDir   = 'asc' | 'desc'
 
-const DEMO_SCANNER: ReportSummary[] = [
-  {
-    id: 'scanner-demo-2330',
-    symbol: '2330',
-    market: 'TW',
-    rating: 'bullish',
-    confidence_score: 83,
-    target_price_low: 960,
-    target_price_high: 1010,
-    created_at: '2026-04-10',
-  },
-  {
-    id: 'scanner-demo-2454',
-    symbol: '2454',
-    market: 'TW',
-    rating: 'bullish',
-    confidence_score: 78,
-    target_price_low: 1180,
-    target_price_high: 1240,
-    created_at: '2026-04-10',
-  },
-  {
-    id: 'scanner-demo-2303',
-    symbol: '2303',
-    market: 'TW',
-    rating: 'bullish',
-    confidence_score: 76,
-    target_price_low: 54,
-    target_price_high: 58,
-    created_at: '2026-04-10',
-  },
-]
-
 export default function Scanner() {
   const navigate = useNavigate()
   const [items, setItems]     = useState<ReportSummary[]>([])
@@ -53,20 +20,20 @@ export default function Scanner() {
   const [search, setSearch]   = useState('')
   const [sortField, setSortField] = useState<SortField>('confidence')
   const [sortDir, setSortDir]     = useState<SortDir>('desc')
-  const [usingDemoData, setUsingDemoData] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
 
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     setLoading(true)
-    setUsingDemoData(false)
+    setUnavailable(false)
     getScannerResults(market || undefined, 60, signal)
       .then(r => { if (!signal.aborted) setItems(r.items) })
       .catch(() => {
         if (signal.aborted) return
         setItems([])
-        setUsingDemoData(true)
+        setUnavailable(true)
       })
       .finally(() => { if (!signal.aborted) setLoading(false) })
     return () => controller.abort()
@@ -77,7 +44,7 @@ export default function Scanner() {
     else { setSortField(f); setSortDir('desc') }
   }
 
-  const sourceItems = loading ? [] : usingDemoData ? DEMO_SCANNER : items
+  const sourceItems = loading ? [] : items
 
   const filtered = sourceItems
     .filter(item => !market || item.market === market)
@@ -127,7 +94,7 @@ export default function Scanner() {
         <div className="scanner-hero-panel__copy">
           <div className="hero-badge-row mb-3">
             <span className="hero-badge hero-badge--accent">免費 Beta 核心入口</span>
-            <span className="hero-badge">今日最值得研究 + 最強偏多名單</span>
+            <span className="hero-badge">市場篩選 + 最強偏多名單</span>
           </div>
           <h1 className="text-2xl font-bold flex items-center gap-2.5">
             <ScanLine size={22} style={{ color: 'var(--accent-2)' }} aria-hidden />
@@ -137,7 +104,7 @@ export default function Scanner() {
             上半部先看 AI 幫你排好的台股機會與最強偏多名單，下半部再依市場、風險與條件細挑；不是一打開就丟整張表給你自己找。
           </p>
           <div className="grid md:grid-cols-2 gap-3 mt-4">
-            <div className="admin-metric"><span>第一屏</span><strong>今日最值得研究</strong></div>
+            <div className="admin-metric"><span>第一屏</span><strong>市場篩選</strong></div>
             <div className="admin-metric"><span>第二列</span><strong>最強偏多名單</strong></div>
             <div className="admin-metric"><span>預設市場</span><strong>先給台股，比較有貼近感</strong></div>
             <div className="admin-metric"><span>下一步</span><strong>一鍵進個股分析</strong></div>
@@ -154,8 +121,8 @@ export default function Scanner() {
           <div className="preview-mock-card">
             <div className="preview-mock-card__top">
               <div>
-                <div className="preview-mock-card__eyebrow">今日最值得研究</div>
-                <div className="preview-mock-card__symbol">2330 / 2454 / 2303</div>
+                <div className="preview-mock-card__eyebrow">市場篩選</div>
+                <div className="preview-mock-card__symbol">台股 / 上櫃 / 美股</div>
               </div>
               <span className="hero-badge hero-badge--accent">台股優先</span>
             </div>
@@ -255,7 +222,7 @@ export default function Scanner() {
 
           {/* Result count */}
           <span className="text-xs px-2 py-1 rounded" style={{ color: 'var(--t4)', background: 'rgba(148,163,184,0.06)' }}>
-            共 {filtered.length} 筆 {usingDemoData ? '（目前顯示示範內容）' : ''}
+            共 {filtered.length} 筆 {unavailable ? '（掃描資料暫時無法取得）' : ''}
           </span>
         </div>
       </div>

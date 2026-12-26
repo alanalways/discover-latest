@@ -7,6 +7,7 @@ backend/services/market_overview.py
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import threading
 import time
@@ -104,24 +105,22 @@ def get_market_hours_snapshot() -> Dict[str, Any]:
 # ── 指數資料 ──────────────────────────────────────
 
 def _fetch_yf_quote(symbol: str) -> Optional[Dict[str, Any]]:
-    """透過 yfinance 取得即時報價。"""
+    """透過 yfinance 取得最近交易日的日線報價。"""
     try:
         import yfinance as yf
 
-        ticker = yf.Ticker(symbol)
-        info = ticker.fast_info
-        price = getattr(info, "last_price", None) or getattr(info, "previous_close", None)
-        if not price or price <= 0:
+        history = yf.Ticker(symbol).history(period="5d", auto_adjust=False, timeout=10)
+        closes = history["Close"].dropna().tail(5)
+        if len(closes) < 2 or not (closes > 0).all():
             return None
-
-        prev = getattr(info, "previous_close", price)
-        change_pct = ((price - prev) / prev * 100) if prev > 0 else 0
-
+        price, prev = float(closes.iloc[-1]), float(closes.iloc[-2])
         return {
             "symbol": symbol,
-            "price": round(float(price), 2),
-            "change_pct": round(float(change_pct), 2),
-            "prev_close": round(float(prev), 2) if prev else None,
+            "price": round(price, 2),
+            "change_pct": round((price / prev - 1) * 100, 2),
+            "prev_close": round(prev, 2),
+            "as_of": closes.index[-1].date().isoformat(),
+            "closes": [round(float(value), 2) for value in closes],
         }
     except Exception as e:
         logger.debug("[MarketOverview] fetch %s 失敗: %s", symbol, e)
@@ -137,26 +136,19 @@ def get_indices() -> Dict[str, Any]:
 
     result: Dict[str, List] = {"tw": [], "us": []}
 
-    for market, tickers in _INDEX_TICKERS.items():
-        for sym, name in tickers.items():
-            quote = _fetch_yf_quote(sym)
+    targets = [(market, symbol, name, "index") for market, tickers in _INDEX_TICKERS.items()
+               for symbol, name in tickers.items()]
+    targets.extend((market, sym + ".TW" if market == "tw" else sym, sym, "etf")
+                   for market, symbols in _ETF_TICKERS.items() for sym in symbols)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        quotes = pool.map(_fetch_yf_quote, [item[1] for item in targets])
+        for (market, _, name, kind), quote in zip(targets, quotes):
             if quote:
-                quote["name"] = name
-                result[market].append(quote)
-
-    # ETF
-    for market, etf_list in _ETF_TICKERS.items():
-        for sym in etf_list:
-            ticker_sym = f"{sym}.TW" if market == "tw" else sym
-            quote = _fetch_yf_quote(ticker_sym)
-            if quote:
-                quote["name"] = sym
-                quote["type"] = "etf"
-                result[market].append(quote)
+                result[market].append({**quote, "name": name, "type": kind})
 
     with _lock:
         _indices_cache["ts"] = time.time()
-        _indices_cache["data"] = result
+        _indices_cache["data"] = result if any(result.values()) else {}
 
     return result
 
